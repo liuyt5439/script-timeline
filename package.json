@@ -1,0 +1,42 @@
+{
+  "name": "script-timeline",
+  "productName": "剧本时间轴",
+  "version": "1.0.0",
+  "description": "剧本时间轴 · 可视化剧本写作工作台（时间轴 / 剧情线 / 标签 / 文档 / 便签）",
+  "main": "main.js",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win portable",
+    "dist:dir": "electron-builder --win dir"
+  },
+  "build": {
+    "appId": "com.scripttimeline.app",
+    "productName": "剧本时间轴",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "index.html",
+      "main.js",
+      "css/**/*",
+      "js/**/*",
+      "vendor/**/*",
+      "assets/**/*",
+      "README.md"
+    ],
+    "win": {
+      "target": [
+        { "target": "portable", "arch": ["x64"] }
+      ]
+    },
+    "portable": {
+      "artifactName": "剧本时间轴-${version}.${ext}"
+    }
+  },
+  "devDependencies": {
+    "electron": "^31.0.0",
+    "electron-builder": "^24.13.3"
+  }
+}
