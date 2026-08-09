@@ -478,6 +478,14 @@ window.Tracks = (function () {
       const c = buildTrackControls(t, cnt);
       row.append(c.name, c.swatch, c.count, c.del);
       bindTrackContainer(row, t);
+      // 侧边栏行底也提供拖拽手柄（整条边界可拉）
+      const rhSide = document.createElement('div');
+      rhSide.className = 'track-resize-h';
+      rhSide.style.top = (h - 5) + 'px';
+      rhSide.style.width = SIDEBAR_W() + 'px';
+      rhSide.title = '拖动调整剧情线高度';
+      row.appendChild(rhSide);
+      bindTrackResize(rhSide, t, 'h');
       sb.appendChild(row);
 
       // 轨道区
@@ -507,7 +515,7 @@ window.Tracks = (function () {
       // 行高拖拽手柄
       const rh = document.createElement('div');
       rh.className = 'track-resize-h';
-      rh.style.top = (h - 4) + 'px';
+      rh.style.top = (h - 5) + 'px';
       rh.style.width = cw + 'px';
       rh.title = '拖动调整剧情线高度';
       area.appendChild(rh);
@@ -586,6 +594,14 @@ window.Tracks = (function () {
       const c = buildTrackControls(t, visBlocks.length);
       hc.append(c.name, c.swatch, c.count, c.del);
       bindTrackContainer(hc, t);
+      // 表头列右缘也提供拖拽手柄
+      const rhHead = document.createElement('div');
+      rhHead.className = 'track-resize-v';
+      rhHead.style.left = (widths[t.id] - 5) + 'px';
+      rhHead.style.height = '100%';
+      rhHead.title = '拖动调整剧情线宽度';
+      hc.appendChild(rhHead);
+      bindTrackResize(rhHead, t, 'v');
       vHeader.appendChild(hc);
     });
     // 表头尾部“添加剧情线”
@@ -634,7 +650,7 @@ window.Tracks = (function () {
       // 列宽拖拽手柄
       const rh = document.createElement('div');
       rh.className = 'track-resize-v';
-      rh.style.left = (w - 4) + 'px';
+      rh.style.left = (w - 5) + 'px';
       rh.style.height = axisLen + 'px';
       rh.title = '拖动调整剧情线宽度';
       col.appendChild(rh);

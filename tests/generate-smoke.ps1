@@ -315,6 +315,67 @@ $tests = @{
   }
 })();
 '@
+  '_smoke6.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  const drag = (el, dx, dy) => {
+    const r = el.getBoundingClientRect();
+    const x = r.left + r.width/2, y = r.top + r.height/2;
+    el.dispatchEvent(new MouseEvent('mousedown', {bubbles:true, clientX:x, clientY:y, button:0}));
+    document.dispatchEvent(new MouseEvent('mousemove', {bubbles:true, clientX:x+dx, clientY:y+dy}));
+    document.dispatchEvent(new MouseEvent('mouseup', {bubbles:true, clientX:x+dx, clientY:y+dy}));
+  };
+  await sleep(400);
+  try {
+    const t1 = Store.trackOf('t1');
+    // 1. 横向：拖侧边栏行底手柄
+    const h0 = t1.laneH;
+    drag(document.querySelector('.track-row .track-resize-h'), 0, 30);
+    await sleep(120);
+    if (!(t1.laneH >= h0 + 20)) throw new Error('侧边栏手柄拖动无效: ' + t1.laneH);
+    // 2. 横向：拖轨道区底部手柄
+    drag(document.querySelector('.track-area .track-resize-h'), 0, 30);
+    await sleep(120);
+    if (!(t1.laneH >= h0 + 40)) throw new Error('轨道区手柄拖动无效: ' + t1.laneH);
+    // 3. 纵向：拖表头右缘手柄
+    document.getElementById('tl-layout').click();
+    await sleep(150);
+    const laneW0 = t1.laneW;
+    drag(document.querySelector('#tl-vheader .track-resize-v'), 30, 0);
+    await sleep(120);
+    if (!(t1.laneW >= laneW0 + 20)) throw new Error('表头手柄拖动无效: ' + t1.laneW);
+    // 4. 纵向：拖列右缘手柄
+    drag(document.querySelector('#tl-vtracks .track-resize-v'), 30, 0);
+    await sleep(120);
+    if (!(t1.laneW >= laneW0 + 40)) throw new Error('列手柄拖动无效: ' + t1.laneW);
+    // 回到横向
+    document.getElementById('tl-layout').click();
+    await sleep(150);
+    if (Store.state.layout !== 'h') throw new Error('未能回到横向');
+    // 5. 自动填满：内容很小时切换方向应自动放大
+    Store.mutateSilent(p => {
+      p.timeline.beats = [{id:'b1',pos:0,label:'开始'},{id:'b2',pos:1,label:'结束'}];
+      p.tracks = []; p.blocks = []; p.links = [];
+    }, {skipRefresh:true});
+    Timeline.refresh();
+    const z0 = Timeline.zoom();
+    document.getElementById('tl-layout').click();   // 纵向
+    await sleep(200);
+    if (!(Timeline.zoom() > z0)) throw new Error('切换纵向未自动放大填满: ' + z0 + ' -> ' + Timeline.zoom());
+    document.getElementById('tl-layout').click();   // 横向
+    await sleep(200);
+    if (Store.state.layout !== 'h') throw new Error('切回横向失败');
+    const res = document.createElement('div'); res.id='smoke-result6';
+    res.textContent = 'SMOKE6 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result6';
+    res.textContent = 'SMOKE6 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
 }
 
 foreach ($name in $tests.Keys) {

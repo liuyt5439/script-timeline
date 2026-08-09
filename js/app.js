@@ -44,6 +44,16 @@ window.App = (function () {
     document.title = '剧本时间轴' + (ap ? ' · ' + ap.name : '') + (file ? ' / ' + file.name : '');
   }
 
+  // 时间轴内容比可视区域小的时候，自动放大填满（避免“堆在上面、下面一大块空白”）
+  function fillAxisIfEmpty() {
+    const sc = $('#tl-scroll');
+    const isV = Store.state.layout === 'v';
+    const avail = isV
+      ? sc.clientHeight - Timeline.HEADER_H
+      : sc.clientWidth - Timeline.SIDEBAR_W;
+    if (Timeline.contentWidth() < avail - 6) Timeline.fit();
+  }
+
   /* ---------------- 标签切换 ---------------- */
   function switchTab(name) {
     U.$$('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
@@ -448,6 +458,7 @@ window.App = (function () {
     $('#tl-layout').addEventListener('click', () => {
       Store.setLayout(Store.state.layout === 'v' ? 'h' : 'v');
       U.toast(Store.state.layout === 'v' ? '已切换为纵向时间轴' : '已切换为横向时间轴', 'ok');
+      fillAxisIfEmpty();
     });
     $('#f-tags').addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTagFromInput(); }
@@ -510,6 +521,7 @@ window.App = (function () {
     Editor.buildToolbar($('#block-rt-toolbar'));
     loadDocumentIntoPage();
     Timeline.refresh();
+    fillAxisIfEmpty();
     updateTitle();
     Status.update();
     updateUndoRedo();
