@@ -109,6 +109,13 @@ window.Tracks = (function () {
     }
     el.appendChild(inner);
     if (b.note) el.classList.add('has-note');
+    if (b.refs && b.refs.length) {
+      const refEl = document.createElement('span');
+      refEl.className = 'b-refs';
+      refEl.textContent = '📚';
+      refEl.title = b.refs.length + ' 条关联资料（悬停预览）';
+      el.appendChild(refEl);
+    }
 
     const wide = vMode ? ls - 8 >= 92 : durPx > 92;
     if (wide) {
@@ -128,6 +135,13 @@ window.Tracks = (function () {
   }
 
   function bindBlock(el, b, vMode) {
+    el.addEventListener('mouseenter', e => {
+      if (window.Library) Library.showBlockRefs(e, b);
+    });
+    el.addEventListener('mouseleave', () => {
+      if (window.Library) Library.hideTooltipSoon();
+    });
+
     el.addEventListener('click', e => {
       e.stopPropagation();
       Store.select({ type: 'block', id: b.id });
@@ -167,12 +181,37 @@ window.Tracks = (function () {
       const ppu = Timeline.pxPerUnit();
       const maxU = Store.timelineExtent() + 2;
       el.classList.add('dragging');
+
+      // 联动模式（默认）：拖动事件块 = 拖动它「标注」的时间点，整体移动
+      // 同一时间点的其它事件块一起走，时间点永不跨越相邻节点；按住 Shift = 独立移动
+      const stretchMode = Store.state.linkedMode !== e.shiftKey;
+      let anchor = null, anchorLo = -Infinity, anchorHi = Infinity, anchorOffset = 0, anchorEl = null;
+      if (stretchMode) {
+        anchor = Store.blockAnchor(b);
+        if (anchor) {
+          const bs = Store.beats().slice().sort((a, c) => a.pos - c.pos);
+          const i = bs.findIndex(x => x.id === anchor.id);
+          anchorLo = i > 0 ? bs[i - 1].pos + 0.06 : -Infinity;
+          anchorHi = i < bs.length - 1 ? bs[i + 1].pos - 0.06 : Infinity;
+          anchorOffset = b.start - anchor.pos;
+          anchorEl = U.$(vMode ? '.vbeat-marker[data-id="' + anchor.id + '"]' : '.beat-marker[data-id="' + anchor.id + '"]');
+        }
+      }
+
       const move = ev => {
         let s = origStart + geom().clientDelta(ev, startClient) / ppu;
-        if (!ev.altKey) s = snapUnit(s);
+        if (!ev.altKey) s = Math.round(s * 20) / 20;
         s = U.clamp(s, 0, maxU - dur);
-        if (vMode) el.style.top = (s * ppu) + 'px';
-        else el.style.left = (s * ppu) + 'px';
+        let ps = s, pe = s + dur;
+        if (stretchMode && anchor) {
+          const np = U.clamp(anchor.pos + (s - origStart), anchorLo, anchorHi);
+          ps = np + anchorOffset;
+          pe = ps + dur;
+          if (anchorEl) anchorEl.style[vMode ? 'top' : 'left'] = (np * ppu) + 'px';
+        }
+        const durPx = Math.max((pe - ps) * ppu, 16);
+        if (vMode) { el.style.top = (ps * ppu) + 'px'; el.style.height = durPx + 'px'; }
+        else { el.style.left = (ps * ppu) + 'px'; el.style.width = durPx + 'px'; }
         Flow.render();
       };
       const up = ev => {
@@ -180,12 +219,21 @@ window.Tracks = (function () {
         document.removeEventListener('mouseup', up);
         el.classList.remove('dragging');
         let s = origStart + geom().clientDelta(ev, startClient) / ppu;
-        if (!ev.altKey) s = snapUnit(s);
+        if (!ev.altKey) s = Math.round(s * 20) / 20;
         s = U.clamp(s, 0, maxU - dur);
-        if (Math.abs(s - origStart) > 0.001) {
-          Store.mutate('移动事件块', () => { b.start = s; b.end = s + dur; });
+        if (stretchMode && anchor) {
+          const np = U.clamp(anchor.pos + (s - origStart), anchorLo, anchorHi);
+          if (Math.abs(np - anchor.pos) > 0.001) {
+            Store.mutate('联动移动时间点', () => Store.moveBeat(anchor.id, anchor.pos + (s - origStart)));
+          } else {
+            Flow.render();
+          }
         } else {
-          Flow.render();
+          if (Math.abs(s - origStart) > 0.001) {
+            Store.mutate('移动事件块', () => Store.setBlockSpan(b, s, s + dur));
+          } else {
+            Flow.render();
+          }
         }
       };
       document.addEventListener('mousemove', move);
@@ -246,7 +294,7 @@ window.Tracks = (function () {
             en = U.clamp(en, origStart + minDur, maxU);
           }
           if (Math.abs(s - b.start) > 0.001 || Math.abs(en - b.end) > 0.001) {
-            Store.mutate('调整事件块范围', () => { b.start = s; b.end = en; });
+            Store.mutate('调整事件块范围', () => Store.setBlockSpan(b, s, en));
           } else {
             Flow.render();
           }
@@ -274,7 +322,10 @@ window.Tracks = (function () {
       start, end: start + 0.8, color: '', note: '',
       tags: Store.state.trackTag ? [Store.state.trackTag] : [],
     };
-    Store.mutate('添加事件块', () => { Store.blocks().push(b); });
+    Store.mutate('添加事件块', () => {
+      Store.setBlockSpan(b, start, start + 0.8);
+      Store.blocks().push(b);
+    });
     Store.select({ type: 'block', id: b.id });
     Store.emit('edit-block', b.id);
   }
@@ -287,7 +338,10 @@ window.Tracks = (function () {
     copy.title = src.title + ' 副本';
     copy.start = src.start + 0.25;
     copy.end = src.end + 0.25;
-    Store.mutate('复制事件块', () => { Store.blocks().push(copy); });
+    Store.mutate('复制事件块', () => {
+      Store.setBlockSpan(copy, copy.start, copy.end);
+      Store.blocks().push(copy);
+    });
     Store.select({ type: 'block', id: copy.id });
   }
 

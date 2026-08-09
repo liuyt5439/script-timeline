@@ -132,7 +132,7 @@ window.U = (function () {
   });
 
   const niceTime = u => {
-    const beats = Store.project.timeline.beats;
+    const beats = Store.state.project.timeline.beats;
     // 找到最近的节点作为参考
     let best = beats[0], bestDist = Infinity;
     beats.forEach(b => {

@@ -11,6 +11,8 @@ window.App = (function () {
   let orderIdx = -1;
   let docLoaded = false;
   let currentTags = [];
+  let currentRefs = [];
+  let modalBeatId = null;
 
   /* ---------------- 状态栏 ---------------- */
   const Status = {
@@ -61,6 +63,8 @@ window.App = (function () {
     if (name === 'document') loadDocumentIntoPage();
     if (name === 'notes') Notes.render();
     if (name === 'timeline') Timeline.refresh();
+    if (name === 'library') Library.render();
+    if (name === 'outline') Outline.render();
   }
 
   /* ---------------- 事件块编辑弹窗 ---------------- */
@@ -80,11 +84,23 @@ window.App = (function () {
     });
     typeSel.value = b.type;
     $('#f-color').value = Store.blockColor(b);
+    const beatSel = $('#f-beat');
+    beatSel.innerHTML = '';
+    Store.beats().slice().sort((x, y) => x.pos - y.pos).forEach(be => {
+      const o = document.createElement('option');
+      o.value = be.id;
+      o.textContent = be.label + '  (位置 ' + be.pos + ')';
+      beatSel.appendChild(o);
+    });
+    modalBeatId = b.beatId || (beatSel.options[0] ? beatSel.options[0].value : null);
+    beatSel.value = modalBeatId;
     $('#f-start').value = b.start;
     $('#f-end').value = b.end;
     $('#f-note').value = b.note || '';
     currentTags = (b.tags || []).slice();
     renderTagChips();
+    currentRefs = (b.refs || []).slice();
+    renderRefChips();
     const rt = $('#block-rt');
     rt.innerHTML = b.html || '<p></p>';
     $('#modal-mask').hidden = false;
@@ -118,11 +134,17 @@ window.App = (function () {
       b.title = title;
       b.type = type;
       b.color = color.toLowerCase() === Store.typeById(type).color.toLowerCase() ? '' : color;
-      b.start = start;
-      b.end = end;
       b.note = note;
       b.html = html;
       b.tags = currentTags.slice();
+      b.refs = currentRefs.slice();
+      b.duration = Math.max(0.15, end - start);
+      if (modalBeatId && modalBeatId !== b.beatId) {
+        // 显式改标注的时间点：块自动定位到该时间点
+        Store.setBlockAnchor(b, modalBeatId, 0);
+      } else {
+        Store.setBlockSpan(b, start, end);
+      }
     });
     closeModal();
     U.toast('已保存事件块', 'ok');
@@ -172,6 +194,53 @@ window.App = (function () {
     }
     inp.value = '';
     renderTagChips();
+  }
+
+  /* ---------------- 弹窗：关联资料 ---------------- */
+  function renderRefChips() {
+    const wrap = $('#f-refs-chips');
+    if (!wrap) return;
+    wrap.innerHTML = '';
+    currentRefs.forEach(id => {
+      const e = Store.libEntryById(id);
+      const name = e ? e.name : id;
+      const c = document.createElement('span');
+      c.className = 'tag-chip ref-chip';
+      c.textContent = (e ? (Store.libEntryCategory(e).icon || '') + ' ' : '') + name;
+      const x = document.createElement('b');
+      x.textContent = '×';
+      x.title = '移除关联';
+      x.addEventListener('click', () => {
+        currentRefs = currentRefs.filter(v => v !== id);
+        renderRefChips();
+      });
+      c.appendChild(x);
+      wrap.appendChild(c);
+    });
+    const dl = $('#ref-suggestions');
+    dl.innerHTML = '';
+    const l = Store.library();
+    if (l) l.entries.forEach(e => {
+      const o = document.createElement('option');
+      o.value = e.name;
+      dl.appendChild(o);
+    });
+  }
+
+  function addRefFromInput() {
+    const inp = $('#f-refs');
+    const v = inp.value.trim();
+    if (v) {
+      const l = Store.library();
+      const target = l ? l.entries.find(e => e.name === v) : null;
+      if (target) {
+        if (!currentRefs.includes(target.id)) currentRefs.push(target.id);
+      } else {
+        U.toast('资料库中找不到「' + v + '」，可先去资料库页创建', 'err');
+      }
+    }
+    inp.value = '';
+    renderRefChips();
   }
 
   /* ---------------- 标签追踪 ---------------- */
@@ -227,6 +296,14 @@ window.App = (function () {
     $('#tl-layout').textContent = v ? '⇆ 横向' : '⇅ 纵向';
   }
 
+  function updateLinkButton() {
+    const on = Store.state.linkedMode;
+    const b = $('#tl-beat-link');
+    if (!b) return;
+    b.classList.toggle('active', on);
+    b.textContent = on ? '🔗 联动' : '↔ 独立';
+  }
+
   /* ---------------- 文档页 ---------------- */
   function loadDocumentIntoPage() {
     if (docLoaded) return;
@@ -274,6 +351,13 @@ window.App = (function () {
         Store.save();
         U.download('工作区_' + stamp + '.json', Store.exportWorkspaceJSON(), 'application/json');
         U.toast('工作区已导出', 'ok');
+      } },
+      { label: '📚 导出整个项目（含资料库 / 大纲）', action: () => {
+        Store.save();
+        const json = Store.exportProjectJSON();
+        if (!json) { U.toast('没有可导出的项目', 'err'); return; }
+        U.download(title + '_项目.json', json, 'application/json');
+        U.toast('项目已导出（含资料库与大纲）', 'ok');
       } },
       { sep: true },
       { label: '📄 导出文档（HTML）', action: () => {
@@ -347,6 +431,15 @@ window.App = (function () {
 
     if (editable || inInput) return;
 
+    if (e.key === 'l' || e.key === 'L') {
+      e.preventDefault();
+      Store.setLinkedMode(!Store.state.linkedMode);
+      U.toast(Store.state.linkedMode
+        ? '联动拉伸模式：拖动事件块 / 时间点＝整体拉伸时间线（Shift＝独立移动）'
+        : '独立模式：拖动只移动选中的对象（按住 Shift 拖动可临时联动拉伸）', 'ok');
+      return;
+    }
+
     const sel = Store.state.selection;
     if (e.key === 'Delete' || e.key === 'Backspace') {
       if (!sel) return;
@@ -370,7 +463,7 @@ window.App = (function () {
       if (!dx) return;
       const dur = b.end - b.start;
       const ns = U.clamp(b.start + dx, 0, Store.timelineExtent() + 2 - dur);
-      Store.mutate('微调事件块', () => { b.start = ns; b.end = ns + dur; });
+      Store.mutate('微调事件块', () => Store.setBlockSpan(b, ns, ns + dur));
       return;
     }
     if (e.key === 'F2') {
@@ -403,6 +496,8 @@ window.App = (function () {
       '<li>每条<b>剧情线（轨道）</b>代表一条故事线，同一时间多条线并行 = 平行发生的事件</li>' +
       '<li><b>＋ 事件块</b>：在播放头处新建；拖动移动、拖左右边缘改变时长</li>' +
       '<li><b>双击事件块</b>：编辑标题、类型、颜色、时间与详细内容（富文本）</li>' +
+      '<li><b>事件块标注到时间点</b>：每个事件块都归属一个具体时间点（编辑弹窗里可改「标注时间点」），位置由该时间点<b>自动定位</b>，不会越拖越乱</li>' +
+      '<li><b>🔗 联动</b>（默认开启）：拖动事件块或时间点＝<b>整体移动</b>——它标注的时间点带着同时间点的所有事件一起走，<b>时间点永远不会互相跨越</b>；<b>按住 Shift 拖动</b>＝只移动选中的对象（改动具体内容时用）；<b>方向键</b>＝独立微调；<b>L</b>＝切换联动 / 独立</li>' +
       '<li>右键事件块：复制 / 删除 / 连线；重叠的事件块会自动分道堆叠</li>' +
       '<li><b>连线</b>：选中一个块后点击工具栏「连线」，再点目标块，画出因果箭头</li>' +
       '<li><b>▶ 顺序</b>：按时间顺序逐个浏览所有事件；<b>聚焦</b>：只看一条剧情线</li>' +
@@ -415,6 +510,19 @@ window.App = (function () {
       '<div class="help-sec"><h4>📝 文档与便签</h4><ul>' +
       '<li><b>文档</b>页是一个 Word 风格的编辑器，可插入 <b>txt / md / Word(.docx) / 图片</b></li>' +
       '<li><b>便签</b>页用于随手记录灵感，可拖动、换色、置顶</li>' +
+      '</ul></div>' +
+      '<div class="help-sec"><h4>📚 资料库（世界观 / 角色 / 地点 / 物品）</h4><ul>' +
+      '<li>挂在<b>项目</b>下，全项目共享：分类树（世界设定 / 角色 / 地点 / 物品 / 组织 / 术语 / 研究 / 灵感）+ 自由分类</li>' +
+      '<li>条目支持<b>模板卡片</b>：角色卡（外貌/性格/背景/目标/动机/关系/弧光）、地点卡、物品卡、设定卡，字段可增删改名</li>' +
+      '<li>每个条目有富文本正文、标签、状态、摘要，可互相<b>引用（@提及）</b></li>' +
+      '<li>给时间轴事件块添加「关联资料」后，事件块右上角出现 📚，<b>鼠标悬停即可预览</b>资料内容，点击直接跳转</li>' +
+      '<li>条目页会自动列出「出现在哪些时间轴事件 / 被哪些条目引用」，点条目可直接跳回时间轴</li>' +
+      '<li>顶部搜索框可<b>全局检索</b>：资料库、时间轴事件、文档、便签</li>' +
+      '</ul></div>' +
+      '<div class="help-sec"><h4>🗂️ 大纲（前提 → 幕 → 章节 → 节拍）</h4><ul>' +
+      '<li><b>树形</b>：拖拽节点调整层级 / 顺序，点 📝 编辑每层梗概，＋ 新建子节点</li>' +
+      '<li><b>卡片墙</b>：按幕分列着色，章节卡片可拖到其它幕，节拍以小卡片列在章节内</li>' +
+      '<li>右键节点可重命名 / 新建子节点 / 删除；幕色可自定义，子节点自动继承</li>' +
       '</ul></div>' +
       '<div class="help-sec"><h4>⌨️ 快捷键</h4><div class="help-grid">' +
       '<span><b>Ctrl+Z / Ctrl+Y</b> 撤销 / 重做</span>' +
@@ -455,6 +563,12 @@ window.App = (function () {
     $('#tl-order').addEventListener('click', orderBrowse);
     $('#tl-tag-btn').addEventListener('click', e => tagMenu(e.clientX, e.clientY));
     $('#ts-exit').addEventListener('click', () => Store.setTrackTag(null));
+    $('#tl-beat-link').addEventListener('click', () => {
+      Store.setLinkedMode(!Store.state.linkedMode);
+      U.toast(Store.state.linkedMode
+        ? '联动拉伸：拖动事件块 / 时间点＝整体拉伸时间线（Shift＝独立）'
+        : '独立模式：拖动只移动选中对象（Shift＝临时联动拉伸）', 'ok');
+    });
     $('#tl-layout').addEventListener('click', () => {
       Store.setLayout(Store.state.layout === 'v' ? 'h' : 'v');
       U.toast(Store.state.layout === 'v' ? '已切换为纵向时间轴' : '已切换为横向时间轴', 'ok');
@@ -464,6 +578,20 @@ window.App = (function () {
       if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTagFromInput(); }
     });
     $('#f-tags').addEventListener('blur', addTagFromInput);
+    $('#f-refs').addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addRefFromInput(); }
+    });
+    $('#f-refs').addEventListener('blur', addRefFromInput);
+    $('#f-beat').addEventListener('change', () => {
+      const be = Store.beatById($('#f-beat').value);
+      if (!be) return;
+      modalBeatId = be.id;
+      const s = parseFloat($('#f-start').value);
+      const e = parseFloat($('#f-end').value);
+      const dur = (U.isNum(s) && U.isNum(e) && e > s) ? e - s : 0.8;
+      $('#f-start').value = be.pos;
+      $('#f-end').value = U.isNum(be.pos) ? (be.pos + dur) : dur;
+    });
 
     U.$$('.tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
     $('#modal-apply').addEventListener('click', applyBlockEditor);
@@ -478,6 +606,8 @@ window.App = (function () {
     Flow.init();
     Notes.init();
     Projects.init();
+    Library.init();
+    Outline.init();
     bindToolbar();
 
     Store.on('change', data => {
@@ -486,6 +616,7 @@ window.App = (function () {
       }
       renderTagSummary();
       updateLayoutButton();
+      updateLinkButton();
       Status.update();
       updateUndoRedo();
     });
@@ -525,6 +656,7 @@ window.App = (function () {
     updateTitle();
     Status.update();
     updateUndoRedo();
+    updateLinkButton();
     U.toast('欢迎使用剧本时间轴！按 ? 或点击右上角帮助查看功能', 'ok', 3600);
   }
 

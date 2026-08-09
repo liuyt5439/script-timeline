@@ -66,10 +66,10 @@ window.Editor = (function () {
   hiddenInput.style.display = 'none';
   document.body.appendChild(hiddenInput);
 
-  function insertHTMLAtCaret(html) {
-    const el = document.activeElement;
-    if (el && el.isContentEditable) {
-      el.focus();
+  function insertHTMLAtCaret(html, el) {
+    const target = el || document.activeElement;
+    if (target && target.isContentEditable) {
+      target.focus();
       document.execCommand('insertHTML', false, html);
     }
   }
@@ -181,6 +181,15 @@ window.Editor = (function () {
     const imgBtn = btn('🖼 图片', null, null, '插入图片');
     imgBtn.onclick = () => pickAndInsert(document.activeElement);
 
+    const refBtn = btn('@ 引用', null, null, '插入资料库引用（@提及，悬停可预览）');
+    refBtn.onclick = e => {
+      if (window.Library && window.Library.pickRefInsert) {
+        Library.pickRefInsert(e.clientX, e.clientY, document.activeElement);
+      } else {
+        U.toast('资料库尚未就绪');
+      }
+    };
+
     const fileBtn = document.createElement('span');
     fileBtn.className = 'rt-file-label';
     fileBtn.textContent = '📄 插入文件 (txt/md/docx)';
@@ -216,6 +225,7 @@ window.Editor = (function () {
       sep(),
       linkBtn,
       imgBtn,
+      refBtn,
       btn('— 分隔线', 'insertHorizontalRule', null, '插入分隔线'),
       btn('⌫ 清除格式', 'removeFormat', null, '清除格式'),
       sep(),

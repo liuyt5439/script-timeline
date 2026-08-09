@@ -78,6 +78,7 @@ window.Timeline = (function () {
   function evenDistribute(bs) {
     bs.sort((a, b) => a.pos - b.pos);
     bs.forEach((b, i) => { b.pos = i; });
+    Store.resyncBlocks();
   }
 
   function evenBeats() {
@@ -86,10 +87,14 @@ window.Timeline = (function () {
 
   function insertBeatAfter(beatId) {
     const bs = Store.beats();
-    let i = bs.findIndex(b => b.id === beatId);
-    if (i < 0) i = bs.length - 1;
+    const sorted = bs.slice().sort((a, b) => a.pos - b.pos);
+    let i = sorted.findIndex(b => b.id === beatId);
+    if (i < 0) i = sorted.length - 1;
     Store.mutate('插入时间节点', () => {
-      bs.splice(i + 1, 0, { id: U.uid('b'), pos: 0, label: '新节点' });
+      const before = sorted[i];
+      const after = sorted[i + 1] || null;
+      const newPos = after ? (before.pos + after.pos) / 2 : before.pos + 1;
+      bs.push({ id: U.uid('b'), pos: newPos, label: '新节点' });
       evenDistribute(bs);
     });
   }
@@ -98,15 +103,20 @@ window.Timeline = (function () {
     const bs = Store.beats();
     const sorted = bs.slice().sort((a, b) => a.pos - b.pos);
     const ph = Store.state.playhead;
-    let i = sorted.length - 1;
+    let at = sorted.length;   // 默认插入到末尾
     if (ph != null) {
       const idx = sorted.findIndex(b => b.pos > ph);
-      if (idx > 0) i = idx - 1;
+      if (idx === 0) at = 0;            // 播放头在最前 → 插到最前
+      else if (idx > 0) at = idx;       // 插到第一个比播放头大的节点之前
     }
-    const target = sorted[i];
     Store.mutate('插入时间节点', () => {
-      const j = bs.findIndex(b => b.id === target.id);
-      bs.splice(j + 1, 0, { id: U.uid('b'), pos: 0, label: '新节点' });
+      const before = at > 0 ? sorted[at - 1] : null;
+      const after = at < sorted.length ? sorted[at] : null;
+      const newPos = before && after ? (before.pos + after.pos) / 2
+        : before ? before.pos + 1
+        : after ? after.pos - 0.5
+        : 0;
+      bs.push({ id: U.uid('b'), pos: newPos, label: '新节点' });
       evenDistribute(bs);
     });
   }
@@ -271,6 +281,7 @@ window.Timeline = (function () {
       const hi = i < beats.length - 1 ? beats[i + 1].pos - 0.06 : Infinity;
       const startPos = beat.pos;
       const ppu = pxPerUnit();
+      // 拖时间点 = 整体移动：它「标注」的事件块一起走，节点永不跨越相邻节点
       let moved = false;
       const move = ev => {
         const du = geom.clientDelta(ev, geom.clientPos(e)) / ppu;
@@ -283,8 +294,8 @@ window.Timeline = (function () {
         document.removeEventListener('mousemove', move);
         document.removeEventListener('mouseup', up);
         if (moved) {
-          const np = U.clamp(startPos + geom.clientDelta(ev, geom.clientPos(e)) / ppu, lo, hi);
-          Store.mutate('拖动时间节点', () => { beat.pos = np; });
+          const target = startPos + geom.clientDelta(ev, geom.clientPos(e)) / ppu;
+          Store.mutate('移动时间点', () => Store.moveBeat(beat.id, target));
         }
       };
       document.addEventListener('mousemove', move);

@@ -21,6 +21,7 @@ window.Store = (function () {
     orderMode: false,     // 顺序浏览模式
     trackTag: null,       // 标签追踪：只显示含该标签的事件块
     layout: 'h',          // 时间轴方向：h 横向 / v 纵向
+    linkedMode: true,     // 联动模式：拖动事件块时带动最近的时间节点（时间轴跟着拉伸）
   };
 
   const history = { undo: [], redo: [], max: 120 };
@@ -47,6 +48,82 @@ window.Store = (function () {
 
   const NOTE_COLORS = ['#fde047', '#93c5fd', '#86efac', '#f9a8d4', '#fdba74', '#c4b5fd', '#a5f3fc', '#fecaca'];
 
+  /* ---------------- 资料库模板 / 大纲类型 ---------------- */
+  const LIB_TEMPLATES = {
+    '': { name: '自由文本', icon: '📄', fields: [] },
+    character: { name: '角色卡', icon: '👤', fields: [
+      ['appearance', '外貌'], ['personality', '性格'], ['background', '背景'],
+      ['goal', '目标'], ['motivation', '动机'], ['relationships', '关系'], ['arc', '弧光'],
+    ] },
+    place: { name: '地点卡', icon: '📍', fields: [
+      ['geography', '地理'], ['population', '人口'], ['power', '势力'],
+    ] },
+    item: { name: '物品卡', icon: '📦', fields: [
+      ['origin', '来历'], ['function', '作用'], ['foreshadow', '伏笔状态'],
+    ] },
+    setting: { name: '设定卡', icon: '🌍', fields: [
+      ['overview', '概述'], ['rules', '规则 / 细节'],
+    ] },
+  };
+  const LIB_STATUSES = ['草稿', '进行中', '已完成', '搁置'];
+
+  const OUTLINE_TYPES = [
+    { id: 'premise', name: '前提', icon: '⭐' },
+    { id: 'act', name: '幕', icon: '🎬' },
+    { id: 'chapter', name: '章节', icon: '📑' },
+    { id: 'beat', name: '节拍', icon: '🎯' },
+  ];
+  const OUTLINE_COLORS = ['#4f8cff', '#22c55e', '#eab308', '#ef4444', '#a855f7', '#06b6d4', '#f97316', '#ec4899'];
+
+  function defaultLibCategories() {
+    return [
+      ['世界设定', '🌍'], ['角色', '👤'], ['地点', '📍'], ['物品', '📦'],
+      ['组织', '🏛️'], ['术语', '📖'], ['研究资料', '🔬'], ['灵感', '💡'],
+    ].map(([name, icon]) => ({ id: U.uid('cat'), name, icon }));
+  }
+
+  function normalizeLibrary(lib) {
+    if (!lib || typeof lib !== 'object') lib = {};
+    lib.categories = Array.isArray(lib.categories) ? lib.categories : [];
+    if (!lib.categories.length) lib.categories = defaultLibCategories();
+    lib.categories.forEach(c => {
+      c.id = c.id || U.uid('cat');
+      c.name = c.name || '未命名分类';
+      c.icon = c.icon || '📁';
+    });
+    lib.entries = Array.isArray(lib.entries) ? lib.entries : [];
+    lib.entries.forEach(e => {
+      e.id = e.id || U.uid('e');
+      e.categoryId = e.categoryId || null;
+      e.name = e.name || '未命名条目';
+      e.template = LIB_TEMPLATES[e.template] ? e.template : '';
+      e.fields = Array.isArray(e.fields) ? e.fields : [];
+      e.html = e.html || '';
+      e.tags = Array.isArray(e.tags) ? e.tags : [];
+      e.refs = Array.isArray(e.refs) ? e.refs : [];
+      e.status = e.status || '草稿';
+      e.summary = e.summary || '';
+      e.createdAt = e.createdAt || new Date().toISOString();
+      e.updatedAt = e.updatedAt || new Date().toISOString();
+    });
+    return lib;
+  }
+
+  function normalizeOutline(ol) {
+    if (!ol || typeof ol !== 'object') ol = {};
+    ol.nodes = Array.isArray(ol.nodes) ? ol.nodes : [];
+    ol.nodes.forEach(n => {
+      n.id = n.id || U.uid('on');
+      n.parent = n.parent || null;
+      if (!OUTLINE_TYPES.some(t => t.id === n.type)) n.type = 'chapter';
+      n.title = n.title || '未命名';
+      n.summary = n.summary || '';
+      n.color = n.color || '';
+      n.sort = U.isNum(n.sort) ? n.sort : 0;
+    });
+    return ol;
+  }
+
   /* ---------------- 示例项目 ---------------- */
   function sampleProject() {
     const now = new Date().toISOString();
@@ -70,14 +147,14 @@ window.Store = (function () {
         { id: 't3', name: '支线 · 反派', color: '#ef4444' },
       ],
       blocks: [
-        { id: 'k1', trackId: 't1', type: 'event',      title: '发现信件', html: '<p>主角在信箱里发现一封没有署名的信，约他今晚到老码头见面。</p>', start: 0.1, end: 0.75, color: '', note: '', tags: ['主角', '信件'] },
-        { id: 'k2', trackId: 't2', type: 'event',      title: '同伴的预感', html: '<p>同伴看着天气，莫名感到不安，劝主角不要赴约。</p>', start: 0.3, end: 0.95, color: '', note: '', tags: ['同伴'] },
-        { id: 'k3', trackId: 't3', type: 'foreshadow', title: '反派的部署', html: '<p>反派在暗处安排人手，准备今晚收网。他撑着一把旧雨伞。</p>', start: 0.45, end: 1.25, color: '', note: '伏笔：那把旧雨伞', tags: ['反派', '雨伞'] },
-        { id: 'k4', trackId: 't1', type: 'conflict',   title: '雨中追逐', html: '<p>雨夜的老码头，主角与黑衣人展开追逐。</p>', start: 1.35, end: 2.2, color: '', note: '', tags: ['主角', '黑衣人'] },
-        { id: 'k5', trackId: 't2', type: 'dialogue',   title: '电话求助', html: '<p>同伴拨通报警电话，信号却不断被干扰。</p>', start: 1.6, end: 2.1, color: '', note: '', tags: ['同伴'] },
-        { id: 'k6', trackId: 't1', type: 'twist',      title: '真相大白', html: '<p>反派摘下兜帽——竟是主角失踪多年的哥哥。</p>', start: 2.9, end: 3.5, color: '', note: '', tags: ['主角', '反派', '哥哥'] },
-        { id: 'k7', trackId: 't3', type: 'climax',     title: '天台对峙', html: '<p>天台对峙，枪响之前，主角放下了武器。</p>', start: 3.7, end: 4.4, color: '', note: '', tags: ['主角', '反派'] },
-        { id: 'k8', trackId: 't2', type: 'ending',     title: '晨光', html: '<p>新的一天，三个人坐在海边看日出，旧雨伞被海水冲走。</p>', start: 4.7, end: 5.1, color: '', note: '', tags: ['主角', '同伴'] },
+        { id: 'k1', trackId: 't1', type: 'event',      title: '发现信件', html: '<p>主角在信箱里发现一封没有署名的信，约他今晚到老码头见面。</p>', start: 0.1, end: 0.75, color: '', note: '', tags: ['主角', '信件'], refs: ['e1', 'e5'] },
+        { id: 'k2', trackId: 't2', type: 'event',      title: '同伴的预感', html: '<p>同伴看着天气，莫名感到不安，劝主角不要赴约。</p>', start: 0.3, end: 0.95, color: '', note: '', tags: ['同伴'], refs: ['e3'] },
+        { id: 'k3', trackId: 't3', type: 'foreshadow', title: '反派的部署', html: '<p>反派在暗处安排人手，准备今晚收网。他撑着一把旧雨伞。</p>', start: 0.45, end: 1.25, color: '', note: '伏笔：那把旧雨伞', tags: ['反派', '雨伞'], refs: ['e2', 'e5'] },
+        { id: 'k4', trackId: 't1', type: 'conflict',   title: '雨中追逐', html: '<p>雨夜的老码头，主角与黑衣人展开追逐。</p>', start: 1.35, end: 2.2, color: '', note: '', tags: ['主角', '黑衣人'], refs: ['e1', 'e4'] },
+        { id: 'k5', trackId: 't2', type: 'dialogue',   title: '电话求助', html: '<p>同伴拨通报警电话，信号却不断被干扰。</p>', start: 1.6, end: 2.1, color: '', note: '', tags: ['同伴'], refs: ['e3'] },
+        { id: 'k6', trackId: 't1', type: 'twist',      title: '真相大白', html: '<p>反派摘下兜帽——竟是主角失踪多年的哥哥。</p>', start: 2.9, end: 3.5, color: '', note: '', tags: ['主角', '反派', '哥哥'], refs: ['e1', 'e2'] },
+        { id: 'k7', trackId: 't3', type: 'climax',     title: '天台对峙', html: '<p>天台对峙，枪响之前，主角放下了武器。</p>', start: 3.7, end: 4.4, color: '', note: '', tags: ['主角', '反派'], refs: ['e1', 'e2', 'e4'] },
+        { id: 'k8', trackId: 't2', type: 'ending',     title: '晨光', html: '<p>新的一天，三个人坐在海边看日出，旧雨伞被海水冲走。</p>', start: 4.7, end: 5.1, color: '', note: '', tags: ['主角', '同伴'], refs: ['e1', 'e3', 'e5'] },
       ],
       links: [
         { id: 'l1', from: 'k1', to: 'k4', label: '赴约' },
@@ -117,7 +194,24 @@ window.Store = (function () {
       if (!U.isNum(t.laneH) || t.laneH < 30) t.laneH = 52;
       if (!U.isNum(t.laneW) || t.laneW < 100) t.laneW = 170;
     });
-    d.blocks.forEach(b => { if (!Array.isArray(b.tags)) b.tags = []; });
+    d.blocks.forEach(b => {
+      if (!Array.isArray(b.tags)) b.tags = [];
+      if (!Array.isArray(b.refs)) b.refs = [];
+      // 锚定时间点（旧数据迁移：就近挂到最近的时间节点）
+      if (!b.beatId) {
+        const bs = d.timeline.beats.slice().sort((x, y) => x.pos - y.pos);
+        let best = bs[0] || null, bestD = Infinity;
+        bs.forEach(be => {
+          const dd = Math.abs(be.pos - (b.start || 0));
+          if (dd < bestD) { bestD = dd; best = be; }
+        });
+        b.beatId = best ? best.id : null;
+        b.offset = best ? (b.start || 0) - best.pos : 0;
+      }
+      if (!U.isNum(b.duration) || b.duration <= 0) {
+        b.duration = Math.max(0.15, (b.end || 0) - (b.start || 0));
+      }
+    });
     if (!d.timeline.beats.length) {
       d.timeline.beats = [
         { id: 'b1', pos: 0, label: '开始' },
@@ -128,7 +222,22 @@ window.Store = (function () {
   }
 
   /* ---------------- 历史（撤销/重做） ---------------- */
-  const snapshot = () => JSON.parse(JSON.stringify(state.project));
+  // 快照同时包含当前文件 + 当前项目下的资料库 / 大纲（都是项目级数据）
+  const snapshot = () => JSON.parse(JSON.stringify({
+    file: state.project,
+    lib: activeProject() ? activeProject().library : null,
+    outline: activeProject() ? activeProject().outline : null,
+  }));
+
+  // 应用历史快照：直接就地覆盖现有对象，保持与工作区数组的引用一致
+  function applySnapshot(s) {
+    if (!s) return;
+    if (s.file) Object.assign(state.project, normalize(s.file));
+    const ap = activeProject();
+    if (ap && s.lib) ap.library = normalizeLibrary(s.lib);
+    if (ap && s.outline) ap.outline = normalizeOutline(s.outline);
+    if (state.project && state.project.meta) state.project.meta.updatedAt = new Date().toISOString();
+  }
 
   function mutate(label, fn) {
     history.undo.push({ label, data: snapshot() });
@@ -143,6 +252,27 @@ window.Store = (function () {
   function mutateSilent(fn, opts) {
     fn(state.project);
     touch(Object.assign({ label: 'silent' }, opts));
+  }
+
+  // 资料库 / 大纲：项目级数据变更（记入撤销历史）
+  function mutateLib(label, fn) {
+    const ap = activeProject();
+    if (!ap) return;
+    history.undo.push({ label, data: snapshot() });
+    if (history.undo.length > history.max) history.undo.shift();
+    history.redo.length = 0;
+    fn(ap.library, ap.outline);
+    touch();
+    emit('lib', {});
+  }
+
+  // 资料库 / 大纲：静默变更（打字类，不记历史）
+  function mutateLibSilent(fn, opts) {
+    const ap = activeProject();
+    if (!ap) return;
+    fn(ap.library, ap.outline);
+    touch(Object.assign({ label: 'lib-silent' }, opts));
+    emit('lib', Object.assign({ silent: true }, opts));
   }
 
   function touch(opts) {
@@ -161,8 +291,9 @@ window.Store = (function () {
     const e = history.undo.pop();
     if (!e) return;
     history.redo.push({ label: e.label, data: snapshot() });
-    state.project = normalize(e.data);
+    applySnapshot(e.data);
     emit('change', { label: 'undo' });
+    emit('lib', {});
     scheduleSave();
   }
 
@@ -170,8 +301,9 @@ window.Store = (function () {
     const e = history.redo.pop();
     if (!e) return;
     history.undo.push({ label: e.label, data: snapshot() });
-    state.project = normalize(e.data);
+    applySnapshot(e.data);
     emit('change', { label: 'redo' });
+    emit('lib', {});
     scheduleSave();
   }
 
@@ -219,6 +351,99 @@ window.Store = (function () {
     f1.tags = ['主剧本'];
     const f2 = emptyFile('备选结局');
     f2.folderId = 'fd1';
+    const lib = {
+      categories: defaultLibCategories(),
+      entries: [
+        {
+          id: 'e1', categoryId: null, name: '沈砚（主角）', template: 'character', status: '进行中',
+          summary: '收到旧信、被迫面对十年前旧案的主角。',
+          tags: ['主角'], refs: [],
+          fields: [
+            { id: 'appearance', label: '外貌', value: '清瘦，总穿一件旧风衣，眼睛很亮。' },
+            { id: 'personality', label: '性格', value: '谨慎、重情，习惯把话藏在心里。' },
+            { id: 'background', label: '背景', value: '十年前哥哥失踪后，独自撑起家里的旧书店。' },
+            { id: 'goal', label: '目标', value: '查明哥哥失踪的真相。' },
+            { id: 'motivation', label: '动机', value: '一封没有署名的信。' },
+            { id: 'relationships', label: '关系', value: '哥哥（反派）、小雨（同伴）。' },
+            { id: 'arc', label: '弧光', value: '从逃避到直面旧案。' },
+          ],
+          html: '<p>主线视角角色。</p>',
+        },
+        {
+          id: 'e2', categoryId: null, name: '阿诚（反派 / 哥哥）', template: 'character', status: '进行中',
+          summary: '失踪十年的哥哥，也是雨夜布局的黑衣人。',
+          tags: ['反派'], refs: [],
+          fields: [
+            { id: 'appearance', label: '外貌', value: '兜帽下的脸与主角有七分相似。' },
+            { id: 'personality', label: '性格', value: '隐忍、偏执。' },
+            { id: 'background', label: '背景', value: '十年前为保护弟弟而失踪。' },
+            { id: 'goal', label: '目标', value: '独自了结旧案。' },
+            { id: 'motivation', label: '动机', value: '不想连累家人。' },
+            { id: 'relationships', label: '关系', value: '主角的哥哥。' },
+            { id: 'arc', label: '弧光', value: '从隐瞒到和解。' },
+          ],
+          html: '',
+        },
+        {
+          id: 'e3', categoryId: null, name: '小雨（同伴）', template: 'character', status: '草稿',
+          summary: '主角的搭档，负责吐槽与在关键时刻拨电话。',
+          tags: ['同伴'], refs: [],
+          fields: [
+            { id: 'appearance', label: '外貌', value: '戴圆框眼镜。' },
+            { id: 'personality', label: '性格', value: '乐观、机灵。' },
+          ],
+          html: '',
+        },
+        {
+          id: 'e4', categoryId: null, name: '老码头', template: 'place', status: '已完成',
+          summary: '雨夜追逐与对峙的发生地。',
+          tags: ['地点'], refs: [],
+          fields: [
+            { id: 'geography', label: '地理', value: '废弃渔港，集装箱与旧仓库。' },
+            { id: 'population', label: '人口', value: '夜间几乎无人。' },
+            { id: 'power', label: '势力', value: '黑衣人的临时据点。' },
+          ],
+          html: '<p>雨夜的老码头。</p>',
+        },
+        {
+          id: 'e5', categoryId: null, name: '旧雨伞', template: 'item', status: '进行中',
+          summary: '贯穿全剧的伏笔物品，结尾被海水冲走。',
+          tags: ['雨伞', '伏笔'], refs: [],
+          fields: [
+            { id: 'origin', label: '来历', value: '主角与哥哥小时候共用的一把伞。' },
+            { id: 'function', label: '作用', value: '身份信物，暗示黑衣人身份。' },
+            { id: 'foreshadow', label: '伏笔状态', value: '已回收（结尾冲走 = 和解）。' },
+          ],
+          html: '',
+        },
+        {
+          id: 'e6', categoryId: null, name: '雨夜之城', template: 'setting', status: '草稿',
+          summary: '故事发生的城市，常年多雨。',
+          tags: ['世界观'], refs: [],
+          fields: [
+            { id: 'overview', label: '概述', value: '南方多雨的港口城市。' },
+            { id: 'rules', label: '规则 / 细节', value: '雨声贯穿全片。' },
+          ],
+          html: '',
+        },
+      ],
+    };
+    lib.entries.forEach(e => {
+      const cat = lib.categories.find(c => c.name === ({ e1: '角色', e2: '角色', e3: '角色', e4: '地点', e5: '物品', e6: '世界设定' })[e.id]);
+      if (cat) e.categoryId = cat.id;
+    });
+    const outline = {
+      nodes: [
+        { id: 'o1', parent: null, type: 'premise', title: '前提：旧信重来', summary: '一封无名的信，把十年前未解的旧案重新拉回主角的生活。', color: '', sort: 0 },
+        { id: 'o2', parent: 'o1', type: 'act', title: '第一幕 · 来信', summary: '主角收到信，决定赴约。', color: '#4f8cff', sort: 0 },
+        { id: 'o3', parent: 'o2', type: 'chapter', title: '发现信件', summary: '信箱里的匿名信，约定今晚老码头见。', color: '', sort: 0 },
+        { id: 'o4', parent: 'o2', type: 'chapter', title: '赴约前夜', summary: '同伴劝阻，反派开始部署。', color: '', sort: 1 },
+        { id: 'o5', parent: 'o1', type: 'act', title: '第二幕 · 雨夜', summary: '追逐、求助与对峙。', color: '#ef4444', sort: 1 },
+        { id: 'o6', parent: 'o5', type: 'chapter', title: '码头追逐', summary: '雨夜老码头，主角与黑衣人追逐。', color: '', sort: 0 },
+        { id: 'o7', parent: 'o5', type: 'chapter', title: '天台对峙', summary: '真相大白，放下武器。', color: '', sort: 1 },
+        { id: 'o8', parent: 'o6', type: 'beat', title: '电话求助', summary: '同伴报警，信号被干扰。', color: '', sort: 0 },
+      ],
+    };
     return {
       version: 2,
       meta: { updatedAt: new Date().toISOString() },
@@ -226,6 +451,8 @@ window.Store = (function () {
         id: 'p1', name: '示例项目', color: '#4f8cff',
         folders: [{ id: 'fd1', name: '旧稿', parent: null }],
         files: [f1, f2],
+        library: lib,
+        outline,
       }],
       activeProjectId: 'p1',
       activeFileId: 'f1',
@@ -237,7 +464,7 @@ window.Store = (function () {
     w.meta = w.meta || {};
     w.projects = Array.isArray(w.projects) ? w.projects : [];
     if (!w.projects.length) {
-      w.projects.push({ id: 'p1', name: '我的项目', color: PROJECT_COLORS[0], folders: [], files: [emptyFile('新剧本')] });
+      w.projects.push({ id: 'p1', name: '我的项目', color: PROJECT_COLORS[0], folders: [], files: [emptyFile('新剧本')], library: normalizeLibrary(), outline: normalizeOutline() });
     }
     w.projects.forEach(p => {
       p.id = p.id || U.uid('p');
@@ -245,6 +472,8 @@ window.Store = (function () {
       p.color = p.color || PROJECT_COLORS[0];
       p.folders = Array.isArray(p.folders) ? p.folders : [];
       p.files = Array.isArray(p.files) ? p.files : [];
+      p.library = normalizeLibrary(p.library);
+      p.outline = normalizeOutline(p.outline);
       p.files.forEach(f => {
         f.id = f.id || U.uid('f');
         f.name = f.name || '未命名文件';
@@ -306,6 +535,8 @@ window.Store = (function () {
       color: PROJECT_COLORS[state.workspace.projects.length % PROJECT_COLORS.length],
       folders: [],
       files: [emptyFile('新剧本')],
+      library: normalizeLibrary(),
+      outline: normalizeOutline(),
     };
     state.workspace.projects.push(p);
     setActiveFile(p.files[0].id, p.id);
@@ -400,6 +631,231 @@ window.Store = (function () {
       .map(name => ({ name, count: map[name] }));
   }
 
+  /* ---------------- 资料库（项目级） ---------------- */
+  const library = () => activeProject() ? activeProject().library : null;
+  const outline = () => activeProject() ? activeProject().outline : null;
+
+  function libCategoryById(id) {
+    const l = library();
+    return l && l.categories.find(c => c.id === id) || null;
+  }
+
+  function libEntryById(id) {
+    const l = library();
+    return l && l.entries.find(e => e.id === id) || null;
+  }
+
+  // 条目所在的分类名（无分类显示「未分类」）
+  function libEntryCategory(e) {
+    if (!e || !e.categoryId) return { id: null, name: '未分类', icon: '🗂️' };
+    const c = libCategoryById(e.categoryId);
+    return c || { id: null, name: '未分类', icon: '🗂️' };
+  }
+
+  function createLibCategory(name, icon) {
+    const l = library();
+    if (!l) return null;
+    let c = null;
+    mutateLib('新建资料库分类', () => {
+      c = { id: U.uid('cat'), name: name || '新分类', icon: icon || '📁' };
+      l.categories.push(c);
+    });
+    return c;
+  }
+
+  function renameLibCategory(id, name) {
+    const c = libCategoryById(id);
+    if (c && name && name.trim()) mutateLib('重命名分类', () => { c.name = name.trim(); });
+  }
+
+  function deleteLibCategory(id) {
+    const l = library();
+    if (!l) return;
+    mutateLib('删除资料库分类', () => {
+      l.categories = l.categories.filter(c => c.id !== id);
+      l.entries.forEach(e => { if (e.categoryId === id) e.categoryId = null; });
+    });
+  }
+
+  function createLibEntry(categoryId, name) {
+    const l = library();
+    if (!l) return null;
+    let e = null;
+    mutateLib('新建资料库条目', () => {
+      const now = new Date().toISOString();
+      e = {
+        id: U.uid('e'), categoryId: categoryId || null, name: name || '新条目',
+        template: '', fields: [], html: '<p></p>', tags: [], refs: [],
+        status: '草稿', summary: '', createdAt: now, updatedAt: now,
+      };
+      l.entries.push(e);
+    });
+    return e;
+  }
+
+  function deleteLibEntry(id) {
+    const l = library();
+    if (!l) return;
+    mutateLib('删除资料库条目', () => {
+      const i = l.entries.findIndex(e => e.id === id);
+      if (i < 0) return;
+      l.entries.splice(i, 1);
+      // 清理其它条目 / 事件块对该条目的引用
+      l.entries.forEach(e => { e.refs = (e.refs || []).filter(r => r !== id); });
+      state.workspace.projects.forEach(p => p.files.forEach(f => {
+        (f.blocks || []).forEach(b => { b.refs = (b.refs || []).filter(r => r !== id); });
+      }));
+    });
+  }
+
+  // 切换条目模板：合并预设字段，保留自定义字段
+  function setLibEntryTemplate(id, template) {
+    const e = libEntryById(id);
+    if (!e) return;
+    mutateLib('切换条目模板', () => {
+      e.template = LIB_TEMPLATES[template] ? template : '';
+      const preset = LIB_TEMPLATES[e.template] || LIB_TEMPLATES[''];
+      const known = new Set(Object.values(LIB_TEMPLATES).flatMap(t => t.fields.map(f => f[0])));
+      const keep = new Set(preset.fields.map(f => f[0]));
+      // 移除旧模板预设字段（保留自定义字段）
+      e.fields = (e.fields || []).filter(f => !known.has(f.id) || keep.has(f.id));
+      // 补充新模板缺失字段
+      const have = new Set(e.fields.map(f => f.id));
+      preset.fields.forEach(([fid, label]) => {
+        if (!have.has(fid)) e.fields.push({ id: fid, label, value: '' });
+      });
+    });
+  }
+
+  function moveLibEntry(id, categoryId) {
+    const e = libEntryById(id);
+    if (e) mutateLib('移动条目', () => { e.categoryId = categoryId || null; });
+  }
+
+  /* ---------------- 大纲（项目级） ---------------- */
+  function outlineNodeById(id) {
+    const o = outline();
+    return o && o.nodes.find(n => n.id === id) || null;
+  }
+
+  function outlineChildren(parentId) {
+    const o = outline();
+    if (!o) return [];
+    return o.nodes.filter(n => (n.parent || null) === (parentId || null))
+      .sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.id.localeCompare(b.id));
+  }
+
+  function outlineTop() {
+    return outlineChildren(null);
+  }
+
+  function outlineTypeById(id) {
+    return OUTLINE_TYPES.find(t => t.id === id) || OUTLINE_TYPES[2];
+  }
+
+  // 节点可用的子节点类型（幕→章节→节拍，节拍可再细分）
+  function outlineChildTypes(typeId) {
+    const i = OUTLINE_TYPES.findIndex(t => t.id === typeId);
+    if (i < 0) return ['chapter'];
+    return [OUTLINE_TYPES[Math.min(i + 1, OUTLINE_TYPES.length - 1)].id];
+  }
+
+  function outlineEffectiveColor(n) {
+    let cur = n;
+    const seen = new Set();
+    while (cur) {
+      if (seen.has(cur.id)) break;
+      seen.add(cur.id);
+      if (cur.color) return cur.color;
+      cur = cur.parent ? outlineNodeById(cur.parent) : null;
+    }
+    return OUTLINE_COLORS[0];
+  }
+
+  function outlineNextSort(parentId) {
+    const kids = outlineChildren(parentId);
+    return kids.length ? Math.max(...kids.map(k => k.sort || 0)) + 1 : 0;
+  }
+
+  function createOutlineNode(parentId, type, title) {
+    const o = outline();
+    if (!o) return null;
+    let n = null;
+    mutateLib('新建大纲节点', () => {
+      n = {
+        id: U.uid('on'), parent: parentId || null,
+        type: type || (parentId ? outlineChildTypes(outlineNodeById(parentId).type)[0] : 'premise'),
+        title: title || '未命名',
+        summary: '', color: '', sort: outlineNextSort(parentId || null),
+      };
+      o.nodes.push(n);
+    });
+    return n;
+  }
+
+  function deleteOutlineNode(id) {
+    const o = outline();
+    if (!o) return;
+    mutateLib('删除大纲节点', () => {
+      const drop = new Set([id]);
+      let changed = true;
+      while (changed) {
+        changed = false;
+        o.nodes.forEach(n => { if (!drop.has(n.id) && n.parent && drop.has(n.parent)) { drop.add(n.id); changed = true; } });
+      }
+      o.nodes = o.nodes.filter(n => !drop.has(n.id));
+    });
+  }
+
+  // 移动节点：pos = 'before' | 'after' | 'inside'，target 为目标节点 id
+  function moveOutlineNode(id, targetId, pos) {
+    const o = outline();
+    const n = outlineNodeById(id);
+    const t = outlineNodeById(targetId);
+    if (!o || !n || !t || n.id === t.id) return;
+    mutateLib('移动大纲节点', () => {
+      const tType = OUTLINE_TYPES.findIndex(x => x.id === t.type);
+      const nType = OUTLINE_TYPES.findIndex(x => x.id === n.type);
+      if (pos === 'inside') {
+        // 目标必须是更上层，且不能形成环
+        if (tType >= nType) return;
+        let anc = t;
+        const seen = new Set([id]);
+        while (anc) {
+          if (anc.id === id) return;
+          if (seen.has(anc.id)) return;
+          seen.add(anc.id);
+          anc = anc.parent ? outlineNodeById(anc.parent) : null;
+        }
+        n.parent = t.id;
+        n.sort = outlineNextSort(t.id);
+      } else {
+        // before / after：与目标成为兄弟（目标类型不同则改为目标父级下）
+        const parentId = (tType > nType) ? t.id : t.parent;
+        const siblings = outlineChildren(parentId);
+        const sibs = siblings.filter(s => s.id !== id);
+        const ti = sibs.findIndex(s => s.id === t.id);
+        if (ti < 0) return;
+        const at = pos === 'before' ? ti : ti + 1;
+        n.parent = parentId;
+        sibs.splice(at, 0, n);
+        sibs.forEach((s, i) => { s.sort = i; });
+      }
+    });
+  }
+
+  // 设置大纲节点颜色（含其后代清色，保证按幕着色直观）
+  function setOutlineColor(id, color) {
+    const o = outline();
+    const n = outlineNodeById(id);
+    if (!o || !n) return;
+    mutateLib('设置大纲幕色', () => {
+      n.color = color;
+      const walk = pid => outlineChildren(pid).forEach(k => { k.color = ''; walk(k.id); });
+      walk(id);
+    });
+  }
+
   /* ---------------- 保存 / 加载 ---------------- */
   const scheduleSave = U.debounce(() => {
     try {
@@ -483,16 +939,51 @@ window.Store = (function () {
     return JSON.stringify(state.workspace, null, 2);
   }
 
+  // 导出整个项目（含文件夹/文件/资料库/大纲），可再导入
+  function exportProjectJSON() {
+    const ap = activeProject();
+    if (!ap) return null;
+    return JSON.stringify({
+      projectExport: true,
+      version: 2,
+      name: ap.name,
+      color: ap.color,
+      folders: ap.folders,
+      files: ap.files,
+      library: ap.library,
+      outline: ap.outline,
+    }, null, 2);
+  }
+
   // 导入项目文件：作为新项目加入工作区
   function importJSON(text) {
     const p = JSON.parse(text);
+    // 项目级导出：直接还原整个项目
+    if (p && p.projectExport) {
+      const name = p.name || '导入的项目';
+      const proj = {
+        id: U.uid('p'), name: name, color: p.color || PROJECT_COLORS[state.workspace.projects.length % PROJECT_COLORS.length],
+        folders: Array.isArray(p.folders) ? p.folders : [],
+        files: Array.isArray(p.files) ? p.files.map(f => normalize(f)) : [emptyFile(name)],
+        library: normalizeLibrary(p.library),
+        outline: normalizeOutline(p.outline),
+      };
+      if (!proj.files.length) proj.files.push(emptyFile(name));
+      state.workspace.projects.push(proj);
+      setActiveFile(proj.files[0].id, proj.id);
+      flushSave();
+      return proj;
+    }
     if (!p || !Array.isArray(p.tracks) || !Array.isArray(p.blocks)) {
       throw new Error('不是有效的项目文件');
     }
     const name = (p.meta && p.meta.title) || '导入的项目';
     const f = emptyFile(name);
     Object.assign(f, normalize(p));
-    const proj = { id: U.uid('p'), name: name, color: PROJECT_COLORS[state.workspace.projects.length % PROJECT_COLORS.length], folders: [], files: [f] };
+    const proj = {
+      id: U.uid('p'), name: name, color: PROJECT_COLORS[state.workspace.projects.length % PROJECT_COLORS.length],
+      folders: [], files: [f], library: normalizeLibrary(), outline: normalizeOutline(),
+    };
     state.workspace.projects.push(proj);
     setActiveFile(f.id, proj.id);
     flushSave();
@@ -583,6 +1074,123 @@ window.Store = (function () {
     emit('change', {});
   }
 
+  function setLinkedMode(v) {
+    state.linkedMode = !!v;
+    emit('change', {});
+  }
+
+  /* ---------------- 事件块锚定时间点 ----------------
+     每个事件块都「标注」到具体的时间节点（beatId）：
+     - 块的 start = 锚点节点.pos + offset（offset 是相对该时间点的偏移，默认 0）；
+     - 块的 end = start + duration；
+     - 时间点移动 / 均分 / 增删后调用 resyncBlocks()，块自动定位到正确位置；
+     - 拖动时间点（或它上面的块）＝整体移动，时间点永不跨越相邻节点。 */
+  function sortedBeats() {
+    return state.project.timeline.beats.slice().sort((a, b) => a.pos - b.pos);
+  }
+
+  // 块锚定的时间点对象（锚点失效时就近重挂）
+  function blockAnchor(b) {
+    const beats = sortedBeats();
+    let be = b.beatId ? beats.find(x => x.id === b.beatId) : null;
+    if (!be && beats.length) {
+      let best = beats[0], bestD = Infinity;
+      beats.forEach(x => {
+        const d = Math.abs(x.pos - b.start);
+        if (d < bestD) { bestD = d; best = x; }
+      });
+      be = best;
+      b.beatId = be.id;
+      b.offset = b.start - be.pos;
+    }
+    return be || null;
+  }
+
+  // 由锚点重新推导所有块的 start/end（时间点变化后自动定位）
+  function resyncBlocks() {
+    const p = state.project;
+    const beats = sortedBeats();
+    p.blocks.forEach(b => {
+      const be = blockAnchor(b);
+      if (!be) return;
+      if (!U.isNum(b.duration) || b.duration <= 0) b.duration = Math.max(0.15, (b.end || 0) - (b.start || 0));
+      b.start = be.pos + (U.isNum(b.offset) ? b.offset : 0);
+      b.end = b.start + b.duration;
+    });
+  }
+
+  // 移动某个时间节点（在左右相邻节点之间，永不跨越）；其锚定的块自动跟随
+  function moveBeat(beatId, newPos) {
+    const beats = sortedBeats();
+    const i = beats.findIndex(x => x.id === beatId);
+    if (i < 0) return false;
+    const lo = i > 0 ? beats[i - 1].pos + 0.06 : -Infinity;
+    const hi = i < beats.length - 1 ? beats[i + 1].pos - 0.06 : Infinity;
+    const np = U.clamp(newPos, lo, hi);
+    const be = beats[i];
+    if (Math.abs(np - be.pos) < 1e-9) return false;
+    be.pos = np;
+    resyncBlocks();
+    return true;
+  }
+
+  // 设置块的绝对范围：更新锚点（就近）、offset 与 duration，保持 start/end 同步
+  function setBlockSpan(b, start, end) {
+    const dur = Math.max(0.05, end - start);
+    const beats = sortedBeats();
+    let best = beats[0] || null, bestD = Infinity;
+    beats.forEach(be => {
+      const d = Math.abs(be.pos - start);
+      if (d < bestD) { bestD = d; best = be; }
+    });
+    b.beatId = best ? best.id : b.beatId;
+    b.offset = best ? start - best.pos : 0;
+    b.duration = dur;
+    b.start = start;
+    b.end = start + dur;
+  }
+
+  // 显式把块标注到某个时间点（offset 默认 0 → 块自动定位到该时间点）
+  function setBlockAnchor(b, beatId, offset) {
+    const beats = sortedBeats();
+    const be = beats.find(x => x.id === beatId) || beats[0];
+    if (!be) return;
+    b.beatId = be.id;
+    b.offset = U.isNum(offset) ? offset : 0;
+    if (!U.isNum(b.duration) || b.duration <= 0) b.duration = Math.max(0.15, (b.end || 0) - (b.start || 0));
+    b.start = be.pos + b.offset;
+    b.end = b.start + b.duration;
+  }
+
+  /* ---------------- 全局检索（资料库 / 事件块 / 文档 / 便签） ---------------- */
+  function searchProject(q) {
+    q = (q || '').trim().toLowerCase();
+    const res = { entries: [], blocks: [], documents: [], notes: [] };
+    const ap = activeProject();
+    if (!q || !ap) return res;
+
+    const hit = (...vals) => vals.some(v => String(v == null ? '' : v).toLowerCase().includes(q));
+
+    (ap.library.entries || []).forEach(e => {
+      if (hit(e.name, e.summary, (e.tags || []).join(' '), (e.fields || []).map(f => f.label + ' ' + f.value).join(' '), U.stripHtml(e.html))) {
+        res.entries.push(e);
+      }
+    });
+
+    ap.files.forEach(f => {
+      (f.blocks || []).forEach(b => {
+        if (hit(b.title, U.stripHtml(b.html), (b.tags || []).join(' '), (b.note || ''))) {
+          res.blocks.push({ file: f, block: b });
+        }
+      });
+      if (f.document && hit(U.stripHtml(f.document.html))) res.documents.push({ file: f });
+      (f.notes || []).forEach(n => {
+        if (hit(U.stripHtml(n.html))) res.notes.push({ file: f, note: n });
+      });
+    });
+    return res;
+  }
+
   /* ---------------- 类型 ---------------- */
   function blockColor(b) {
     if (b.color) return b.color;
@@ -610,7 +1218,17 @@ window.Store = (function () {
     lastBeatPos, maxBlockEnd, timelineExtent, sortedBlocks,
     blockColor,
     blockHasTag, allTags, filteredBlocks, setTrackTag,
-    setLayout,
+    setLayout, setLinkedMode,
+    blockAnchor, resyncBlocks, moveBeat, setBlockSpan, setBlockAnchor,
+    LIB_TEMPLATES, LIB_STATUSES, OUTLINE_TYPES, OUTLINE_COLORS,
+    library, outline, libCategoryById, libEntryById, libEntryCategory,
+    createLibCategory, renameLibCategory, deleteLibCategory,
+    createLibEntry, deleteLibEntry, setLibEntryTemplate, moveLibEntry,
+    outlineNodeById, outlineChildren, outlineTop, outlineTypeById,
+    outlineChildTypes, outlineEffectiveColor, outlineNextSort,
+    createOutlineNode, deleteOutlineNode, moveOutlineNode, setOutlineColor,
+    mutateLib, mutateLibSilent,
+    exportProjectJSON, searchProject,
     on, emit,
   };
 })();

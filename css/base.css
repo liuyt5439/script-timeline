@@ -152,7 +152,7 @@ main#workbench { display: flex; height: calc(100% - 48px); min-height: 0; }
 }
 #modal-head .modal-actions { display: flex; gap: 8px; }
 #modal-body { padding: 14px 16px; overflow-y: auto; }
-#modal-fields { display: grid; grid-template-columns: 2.2fr 1fr 1fr 0.8fr 0.8fr; gap: 10px; margin-bottom: 12px; }
+#modal-fields { display: grid; grid-template-columns: 2fr 1fr 0.9fr 1.6fr 0.8fr 0.8fr; gap: 10px; margin-bottom: 12px; }
 #modal-fields label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-dim); }
 #modal-fields input, #modal-fields select {
   background: var(--bg-3); border: 1px solid var(--border-light);
@@ -168,14 +168,14 @@ main#workbench { display: flex; height: calc(100% - 48px); min-height: 0; }
 }
 
 /* 弹窗标签编辑器 */
-#modal-tags { margin: 2px 0 12px; }
-#modal-tags > label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-dim); }
-#f-tags-wrap {
+#modal-tags, #modal-refs { margin: 2px 0 12px; }
+#modal-tags > label, #modal-refs > label { display: flex; flex-direction: column; gap: 4px; font-size: 11px; color: var(--text-dim); }
+#f-tags-wrap, #f-refs-wrap {
   display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
   background: var(--bg-3); border: 1px solid var(--border-light);
   border-radius: 4px; padding: 6px 8px; min-height: 34px;
 }
-#f-tags-wrap:focus-within { outline: 1px solid var(--accent); }
+#f-tags-wrap:focus-within, #f-refs-wrap:focus-within { outline: 1px solid var(--accent); }
 .tag-chip {
   display: inline-flex; align-items: center; gap: 5px;
   background: var(--accent-2); color: #fff;
@@ -183,7 +183,7 @@ main#workbench { display: flex; height: calc(100% - 48px); min-height: 0; }
 }
 .tag-chip b { cursor: pointer; font-weight: 700; padding: 0 2px; font-size: 13px; line-height: 1; }
 .tag-chip b:hover { color: #fecaca; }
-#f-tags {
+#f-tags, #f-refs {
   flex: 1; min-width: 150px;
   background: transparent; border: none; outline: none;
   color: var(--text); font-size: 13px;

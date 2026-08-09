@@ -173,6 +173,13 @@
 .block .b-resize.l { left: 0; }
 .block .b-resize.r { right: 0; }
 .block .b-resize:hover { background: rgba(255,255,255,.25); }
+.block .b-refs {
+  position: absolute; top: 2px; right: 4px;
+  font-size: 11px; line-height: 1; cursor: help;
+  opacity: .9; z-index: 3;
+  filter: drop-shadow(0 1px 2px rgba(0,0,0,.5));
+}
+.block:hover .b-refs { opacity: 1; transform: scale(1.15); }
 
 /* 小块（宽度不足）只显示标题 */
 .block.mini .b-type { display: none; }
