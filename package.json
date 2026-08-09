@@ -1,7 +1,7 @@
 {
   "name": "script-timeline",
   "productName": "剧本时间轴",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "剧本时间轴 · 可视化剧本写作工作台（时间轴 / 剧情线 / 标签 / 资料库 / 大纲 / 文档 / 便签 / 多人协作修改包）",
   "main": "main.js",
   "license": "MIT",

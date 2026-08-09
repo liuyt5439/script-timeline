@@ -13,6 +13,7 @@ window.App = (function () {
   let currentTags = [];
   let currentRefs = [];
   let modalBeatId = null;
+  let modalTrackId = null;
 
   /* ---------------- 状态栏 ---------------- */
   const Status = {
@@ -83,6 +84,16 @@ window.App = (function () {
       typeSel.appendChild(o);
     });
     typeSel.value = b.type;
+    const trackSel = $('#f-track');
+    trackSel.innerHTML = '';
+    Store.tracks().forEach(t => {
+      const o = document.createElement('option');
+      o.value = t.id;
+      o.textContent = t.name || '未命名剧情线';
+      trackSel.appendChild(o);
+    });
+    modalTrackId = b.trackId || (trackSel.options[0] ? trackSel.options[0].value : null);
+    trackSel.value = modalTrackId;
     $('#f-color').value = Store.blockColor(b);
     const beatSel = $('#f-beat');
     beatSel.innerHTML = '';
@@ -133,6 +144,7 @@ window.App = (function () {
     Store.mutate('编辑事件块', () => {
       b.title = title;
       b.type = type;
+      if (modalTrackId && modalTrackId !== b.trackId) { b.trackId = modalTrackId; b.lane = null; }
       b.color = color.toLowerCase() === Store.typeById(type).color.toLowerCase() ? '' : color;
       b.note = note;
       b.html = html;
@@ -666,6 +678,7 @@ window.App = (function () {
       if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addTagFromInput(); }
     });
     $('#f-tags').addEventListener('blur', addTagFromInput);
+    $('#f-track').addEventListener('change', () => { modalTrackId = $('#f-track').value; });
     $('#f-refs').addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ',') { e.preventDefault(); addRefFromInput(); }
     });

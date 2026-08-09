@@ -233,6 +233,7 @@
     <div id="modal-body">
       <div id="modal-fields">
         <label>标题 <input id="f-title" placeholder="显示在时间轴上的简短标题"/></label>
+        <label>剧情线 <select id="f-track" title="这个事件块处在哪条剧情线"></select></label>
         <label>类型 <select id="f-type"></select></label>
         <label>颜色 <input id="f-color" type="color" title="自定义块颜色"/></label>
         <label>标注时间点 <select id="f-beat" title="这个事件块标注在哪个时间点上；拖动时间点（或块）时它会跟着一起走"></select></label>
@@ -312,6 +313,8 @@
     document.getElementById('tl-add-track').click();
     await sleep(150);
     if (document.querySelectorAll('.track-row').length !== ntr + 1) throw new Error('新增轨道失败');
+    const lastRow = document.querySelectorAll('#tl-sidebar .track-row')[document.querySelectorAll('#tl-sidebar .track-row').length - 1];
+    if (lastRow && lastRow.getBoundingClientRect().height < 30) throw new Error('新轨道高度异常（不可见/无法操作）');
     const nb0 = document.querySelectorAll('.block').length;
     document.getElementById('tl-add-block').click();
     await sleep(150);

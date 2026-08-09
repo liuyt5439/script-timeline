@@ -1167,7 +1167,7 @@ window.Store = (function () {
     if (!pkg || pkg.type !== 'change-package') throw new Error('不是有效的修改包文件');
     const ap = activeProject();
     if (!ap) throw new Error('当前没有可用的项目');
-    const report = { applied: [], conflicts: [], skipped: [] };
+    const report = { applied: [], conflicts: [], skipped: [], addedFiles: [] };
     const fileKeys = { beats: '时间节点', tracks: '剧情线', blocks: '事件块', links: '连线', notes: '便签' };
 
     Object.keys(pkg.files || {}).forEach(fid => {
@@ -1187,6 +1187,7 @@ window.Store = (function () {
         } else {
           ap.files.push(JSON.parse(JSON.stringify(fd.full)));
           report.applied.push('新增文件「' + fd.name + '」');
+          report.addedFiles.push(fid);
         }
         return;
       }
@@ -1222,6 +1223,9 @@ window.Store = (function () {
       const ol = ap.outline || (ap.outline = { nodes: [] });
       applyDiff(ol.nodes, pkg.outline.nodes, '大纲节点', report);
     }
+    touch();
+    emit('workspace', state.workspace);
+    emit('lib', {});
     return report;
   }
 

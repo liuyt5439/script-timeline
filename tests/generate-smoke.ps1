@@ -25,6 +25,8 @@ $tests = @{
     document.getElementById('tl-add-track').click();
     await sleep(150);
     if (document.querySelectorAll('.track-row').length !== ntr + 1) throw new Error('新增轨道失败');
+    const lastRow = document.querySelectorAll('#tl-sidebar .track-row')[document.querySelectorAll('#tl-sidebar .track-row').length - 1];
+    if (lastRow && lastRow.getBoundingClientRect().height < 30) throw new Error('新轨道高度异常（不可见/无法操作）');
     const nb0 = document.querySelectorAll('.block').length;
     document.getElementById('tl-add-block').click();
     await sleep(150);
@@ -845,6 +847,108 @@ $tests = @{
   } catch(e) {
     const res = document.createElement('div'); res.id='smoke-result12';
     res.textContent = 'SMOKE12 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
+  '_smoke13.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  const addViaToolbar = async () => {
+    document.getElementById('tl-add-block').click();
+    await sleep(120);
+    if (document.getElementById('modal-mask').hidden) throw new Error('新建事件块弹窗未打开');
+    document.getElementById('modal-apply').click();
+    await sleep(120);
+  };
+  await sleep(400);
+  try {
+    // 1. 选中 t2 上的事件块后新建 → 应加入 t2
+    Store.select({type:'block', id:'k5'});
+    await addViaToolbar();
+    const nb1 = Store.blocks()[Store.blocks().length-1];
+    if (nb1.trackId !== 't2') throw new Error('选中事件块后新建应加入其所在线: ' + nb1.trackId);
+    // 2. 选中剧情线 t3 后新建 → 应加入 t3
+    Store.select({type:'track', id:'t3'});
+    await addViaToolbar();
+    const nb2 = Store.blocks()[Store.blocks().length-1];
+    if (nb2.trackId !== 't3') throw new Error('选中剧情线后新建应加入该线: ' + nb2.trackId);
+    // 3. 聚焦 t1（且无选中）后新建 → 应加入 t1
+    Store.select(null);
+    Store.state.focusTrack = 't1';
+    Timeline.refresh();
+    await addViaToolbar();
+    const nb3 = Store.blocks()[Store.blocks().length-1];
+    if (nb3.trackId !== 't1') throw new Error('聚焦线后新建应加入聚焦线: ' + nb3.trackId);
+    Store.state.focusTrack = null;
+    // 4. 弹窗内可直接切换剧情线
+    const kb = document.querySelector('.block[data-id="k1"]');
+    kb.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+    await sleep(120);
+    const ts = document.getElementById('f-track');
+    if (!ts) throw new Error('弹窗缺少剧情线下拉框');
+    if (ts.options.length < 3) throw new Error('剧情线下拉选项不足');
+    ts.value = 't3';
+    ts.dispatchEvent(new Event('change', {bubbles:true}));
+    document.getElementById('modal-apply').click();
+    await sleep(120);
+    if (Store.blockById('k1').trackId !== 't3') throw new Error('弹窗切换剧情线失败');
+    const res = document.createElement('div'); res.id='smoke-result13';
+    res.textContent = 'SMOKE13 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result13';
+    res.textContent = 'SMOKE13 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
+  '_smoke14.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  await sleep(400);
+  try {
+    // 1. 事件块弹窗内容过高时可滚动到底部（批注可见）
+    const first = document.querySelector('.block');
+    first.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+    await sleep(120);
+    const fTags = document.getElementById('f-tags');
+    for (let i = 0; i < 25; i++) {
+      fTags.value = '滚动标签' + i;
+      fTags.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+    }
+    document.getElementById('f-note').value = '很长的批注用于撑高弹窗内容\n'.repeat(30);
+    await sleep(200);
+    const mb = document.getElementById('modal-body');
+    if (!(mb.scrollHeight > mb.clientHeight + 20)) throw new Error('弹窗内容过高时未出现滚动: client=' + mb.clientHeight + ' scroll=' + mb.scrollHeight);
+    mb.scrollTop = mb.scrollHeight;
+    await sleep(120);
+    const modal = document.getElementById('modal');
+    const mr = modal.getBoundingClientRect();
+    const note = document.getElementById('modal-note').getBoundingClientRect();
+    if (note.bottom > mr.bottom + 2) throw new Error('滚动到底后批注仍不可见');
+    document.getElementById('modal-cancel').click();
+    await sleep(120);
+    // 2. 左侧面板文件多时可滚动到标签区
+    const ap = Store.activeProject();
+    for (let i = 0; i < 25; i++) Store.createFile(ap.id, '滚动文件' + i, null);
+    await sleep(200);
+    const panel = document.getElementById('project-panel');
+    if (!(panel.scrollHeight > panel.clientHeight + 20)) throw new Error('面板未随内容变长: ' + panel.scrollHeight + ' vs ' + panel.clientHeight);
+    panel.scrollTop = panel.scrollHeight;
+    await sleep(120);
+    const tagList = document.getElementById('pp-tag-list');
+    const tr = tagList.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    if (!(tr.top < pr.bottom + 2)) throw new Error('滚动面板后标签区仍不可达');
+    const res = document.createElement('div'); res.id='smoke-result14';
+    res.textContent = 'SMOKE14 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result14';
+    res.textContent = 'SMOKE14 FAIL: ' + e.message;
     document.body.appendChild(res);
   }
 })();

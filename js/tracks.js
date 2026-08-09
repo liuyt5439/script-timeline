@@ -10,6 +10,8 @@
 window.Tracks = (function () {
   const LANE_H = () => Timeline.LANE_H;
   const LANE_W = () => Timeline.LANE_W;
+  const BLOCK_H = 44;    // 横向：事件块固定高度（加宽轨道 = 留出上下空隙，不放大块）
+  const BLOCK_W = 140;   // 纵向：事件块固定宽度
   const SIDEBAR_W = () => Timeline.SIDEBAR_W;
   const RULER_H = () => Timeline.RULER_H;
   const HEADER_H = () => Timeline.HEADER_H;
@@ -48,7 +50,7 @@ window.Tracks = (function () {
         ends.set(lane, Math.max(ends.has(lane) ? ends.get(lane) : -Infinity, b.end));
       });
       const maxLane = Object.keys(assign).reduce((m, id) => Math.max(m, assign[id]), -1);
-      res[t.id] = { count: maxLane + 1, assign };
+      res[t.id] = { count: Math.max(1, maxLane + 1), assign };
     });
     return res;
   }
@@ -73,14 +75,14 @@ window.Tracks = (function () {
     const durPx = Math.max((b.end - b.start) * ppu, 16);
     if (vMode) {
       el.style.top = (b.start * ppu) + 'px';
-      el.style.left = (lane * ls + 4) + 'px';
+      el.style.left = (lane * ls + (ls - BLOCK_W) / 2) + 'px';
       el.style.height = durPx + 'px';
-      el.style.width = (ls - 8) + 'px';
+      el.style.width = BLOCK_W + 'px';
     } else {
       el.style.left = (b.start * ppu) + 'px';
-      el.style.top = (lane * ls + 4) + 'px';
+      el.style.top = (lane * ls + (ls - BLOCK_H) / 2) + 'px';
       el.style.width = durPx + 'px';
-      el.style.height = (ls - 8) + 'px';
+      el.style.height = BLOCK_H + 'px';
     }
     el.style.background = Store.blockColor(b);
 
@@ -96,7 +98,7 @@ window.Tracks = (function () {
     if (b.tags && b.tags.length) {
       const tagsEl = document.createElement('div');
       tagsEl.className = 'b-tags';
-      const wideEnough = vMode ? ls - 8 >= 150 : durPx > 64;
+      const wideEnough = vMode ? BLOCK_W >= 150 : durPx > 64;
       if (wideEnough) {
         b.tags.slice(0, 2).forEach(t => {
           const s = document.createElement('span');
@@ -242,8 +244,8 @@ window.Tracks = (function () {
         if (vMode) { el.style.top = (ps * ppu) + 'px'; el.style.height = durPx + 'px'; }
         else { el.style.left = (ps * ppu) + 'px'; el.style.width = durPx + 'px'; }
         const tl = laneOf(ev);
-        if (vMode) el.style.left = (tl * laneSize + 4) + 'px';
-        else el.style.top = (tl * laneSize + 4) + 'px';
+        if (vMode) el.style.left = (tl * laneSize + (laneSize - BLOCK_W) / 2) + 'px';
+        else el.style.top = (tl * laneSize + (laneSize - BLOCK_H) / 2) + 'px';
         Flow.render();
       };
       const up = ev => {
@@ -352,8 +354,20 @@ window.Tracks = (function () {
   }
 
   /* ---------------- 事件块操作 ---------------- */
+  // 优先使用当前上下文里的剧情线：选中的线 → 选中事件块所在的线 → 聚焦的线
+  function contextTrackId() {
+    const sel = Store.state.selection;
+    if (sel && sel.type === 'track') return sel.id;
+    if (sel && sel.type === 'block') {
+      const b = Store.blockById(sel.id);
+      if (b) return b.trackId;
+    }
+    if (Store.state.focusTrack) return Store.state.focusTrack;
+    return null;
+  }
+
   function addBlock(trackId) {
-    const track = Store.trackOf(trackId) || Store.tracks()[0];
+    const track = Store.trackOf(trackId) || Store.trackOf(contextTrackId()) || Store.tracks()[0];
     if (!track) { U.toast('请先添加剧情线', 'err'); return; }
     const ph = Store.state.playhead;
     const raw = ph != null ? ph : Store.timelineExtent() * 0.2;
@@ -405,6 +419,12 @@ window.Tracks = (function () {
     Store.mutate('添加剧情线', () => { Store.tracks().push(t); });
     Store.select({ type: 'track', id: t.id });
     U.toast('已添加剧情线「' + t.name + '」', 'ok');
+    // 自动滚动到新剧情线，避免它落在可视区外无法操作
+    setTimeout(() => {
+      const el = U.$('#tl-sidebar .track-row[data-track-id="' + t.id + '"]') ||
+        U.$('#tl-tracks .track-area[data-track-id="' + t.id + '"]');
+      if (el) el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    }, 60);
   }
 
   function deleteTrack(id) {
@@ -505,7 +525,7 @@ window.Tracks = (function () {
       const isH = mode === 'h';
       const key = isH ? 'laneH' : 'laneW';
       const orig = t[key] || (isH ? Timeline.LANE_H : Timeline.LANE_W);
-      const min = isH ? 34 : 120;
+      const min = isH ? BLOCK_H + 8 : BLOCK_W + 8;
       const max = isH ? 160 : 340;
       const startClient = isH ? e.clientY : e.clientX;
       // 拖动开始即记录历史（快照为拖动前状态），拖动过程直接改数据 + 重绘
@@ -571,6 +591,7 @@ window.Tracks = (function () {
       const row = document.createElement('div');
       row.className = 'track-row' + (focusId === t.id ? ' focused' : '') + (rowSel ? ' selected' : '');
       row.style.height = h + 'px';
+      row.dataset.trackId = t.id;
       const c = buildTrackControls(t, cnt);
       row.append(c.name, c.swatch, c.count, c.del);
       bindTrackContainer(row, t);
@@ -601,11 +622,10 @@ window.Tracks = (function () {
         const el = blockEl(b, lane, false, laneH);
         area.appendChild(el);
         const bw = Math.max((b.end - b.start) * ppu, 16);
-        const bh = laneH - 8;
         posMap[b.id] = {
           x: SIDEBAR_W() + b.start * ppu,
-          y: RULER_H() + y + lane * laneH + 4,
-          w: bw, h: bh,
+          y: RULER_H() + y + lane * laneH + (laneH - BLOCK_H) / 2,
+          w: bw, h: BLOCK_H,
         };
       });
       // 行高拖拽手柄
@@ -737,9 +757,9 @@ window.Tracks = (function () {
         const el = blockEl(b, lane, true, laneW);
         col.appendChild(el);
         posMap[b.id] = {
-          x: SIDEBAR_W() + acc[t.id] + lane * laneW + 4,
+          x: SIDEBAR_W() + acc[t.id] + lane * laneW + (laneW - BLOCK_W) / 2,
           y: HEADER_H() + b.start * ppu,
-          w: laneW - 8,
+          w: BLOCK_W,
           h: Math.max((b.end - b.start) * ppu, 16),
         };
       });

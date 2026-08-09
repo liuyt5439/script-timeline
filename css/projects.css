@@ -9,13 +9,13 @@
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow-y: auto;
   flex: 0 0 auto;
   transition: width .18s ease, min-width .18s ease;
 }
 #project-panel.open { width: 252px; min-width: 252px; }
 
-.pp-section { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); }
+.pp-section { display: flex; flex-direction: column; border-bottom: 1px solid var(--border); min-height: 0; }
 .pp-section:last-child { border-bottom: none; flex: 1; overflow-y: auto; }
 .pp-head {
   display: flex; align-items: center; justify-content: space-between;

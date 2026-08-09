@@ -1,0 +1,345 @@
+﻿<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>剧本时间轴 · 剧本写作工作台</title>
+<link rel="stylesheet" href="../css/base.css"/>
+<link rel="stylesheet" href="../css/timeline.css"/>
+<link rel="stylesheet" href="../css/editor.css"/>
+<link rel="stylesheet" href="../css/notes.css"/>
+<link rel="stylesheet" href="../css/projects.css"/>
+<link rel="stylesheet" href="../css/library.css"/>
+<link rel="stylesheet" href="../css/outline.css"/>
+</head>
+<body>
+
+<header id="topbar">
+  <div class="brand"><span class="logo">🎬</span><span class="brand-name">剧本时间轴</span></div>
+  <nav id="tabs">
+    <button class="tab-btn active" data-tab="timeline">时间轴</button>
+    <button class="tab-btn" data-tab="outline">大纲</button>
+    <button class="tab-btn" data-tab="library">资料库</button>
+    <button class="tab-btn" data-tab="document">文档</button>
+    <button class="tab-btn" data-tab="notes">便签</button>
+  </nav>
+  <div class="top-actions">
+    <button id="btn-undo" class="icon-btn" title="撤销 Ctrl+Z">↶</button>
+    <button id="btn-redo" class="icon-btn" title="重做 Ctrl+Y">↷</button>
+    <span class="sep"></span>
+    <button id="btn-save" title="保存到本地浏览器 (Ctrl+S)">保存</button>
+    <button id="btn-export" title="导出项目 / 文档">导出</button>
+    <button id="btn-import" title="导入项目 JSON 文件">导入</button>
+    <span class="sep"></span>
+    <button id="btn-help" class="icon-btn" title="帮助">?</button>
+  </div>
+</header>
+
+<main id="workbench">
+  <!-- ============ 项目面板 ============ -->
+  <aside id="project-panel" class="open">
+    <div class="pp-section">
+      <div class="pp-head">
+        <span class="pp-title">项目</span>
+        <div class="pp-actions">
+          <button id="pp-import-project" title="导入项目文件">⇪</button>
+          <button id="pp-new-project" title="新建项目">＋</button>
+        </div>
+      </div>
+      <div id="pp-project-list"></div>
+    </div>
+    <div class="pp-section">
+      <div class="pp-head">
+        <span class="pp-title">文件</span>
+        <div class="pp-actions">
+          <button id="pp-new-folder" title="新建文件夹">📁＋</button>
+          <button id="pp-new-file" title="新建文件">📄＋</button>
+        </div>
+      </div>
+      <div id="pp-file-tree"></div>
+    </div>
+    <div class="pp-section">
+      <div class="pp-head"><span class="pp-title">标签</span></div>
+      <div id="pp-tag-list"></div>
+    </div>
+  </aside>
+
+  <div id="main-area">
+  <!-- ============ 时间轴 ============ -->
+  <section id="tab-timeline" class="tab active">
+    <div id="tl-toolbar" class="panel-toolbar">
+      <button id="tl-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
+      <span class="sep"></span>
+      <span class="grp-label">时间</span>
+      <button id="tl-add-beat" title="在两个节点之间插入新的时间节点并自动均分">＋ 节点</button>
+      <button id="tl-even-beats" title="把所有时间节点重新均匀分布">均分</button>
+      <span class="sep"></span>
+      <span class="grp-label">结构</span>
+      <button id="tl-add-track" title="添加一条剧情线（轨道）">＋ 剧情线</button>
+      <button id="tl-add-block" title="在播放头位置添加一个事件块">＋ 事件块</button>
+      <button id="tl-beat-link" class="active" title="联动拉伸模式（默认）：拖动事件块 / 时间点＝整体拉伸时间线——同一时间点的事件一起移动，时间点永不互相跨越；按住 Shift 拖动＝独立移动">🔗 联动</button>
+      <button id="tl-link-mode" title="进入连线模式：先点起点块，再点终点块">连线</button>
+      <span class="sep"></span>
+      <button id="tl-zoom-out" class="icon-btn" title="缩小">－</button>
+      <span id="tl-zoom-label" class="zoom-label">100%</span>
+      <button id="tl-zoom-in" class="icon-btn" title="放大">＋</button>
+      <button id="tl-fit" title="缩放至显示全部时间线">适配</button>
+      <button id="tl-focus" title="聚焦 / 取消聚焦当前剧情线（其他线变暗）">聚焦</button>
+      <button id="tl-order" title="按时间顺序逐个浏览所有事件块">▶ 顺序</button>
+      <button id="tl-tag-btn" title="标签追踪：查看某个角色 / 物品的专属时间线">🏷️ 标签</button>
+      <span class="sep"></span>
+      <button id="tl-goto-playhead" title="把播放头移动到视图中间">定位播放头</button>
+      <button id="tl-layout" title="切换时间轴方向：横向 / 纵向">⇅ 纵向</button>
+    </div>
+    <div id="tag-summary" hidden>
+      <span class="ts-title">🏷️ 专属时间线</span>
+      <span id="ts-name" class="ts-name"></span>
+      <span id="ts-count" class="ts-count"></span>
+      <span class="ts-sep"></span>
+      <div id="ts-chips"></div>
+      <button id="ts-exit">✕ 退出追踪</button>
+    </div>
+    <div id="tl-scroll">
+      <div id="tl-canvas">
+        <div id="tl-ruler">
+          <div id="tl-corner">剧情线</div>
+          <div id="tl-ruler-inner"></div>
+        </div>
+        <div id="tl-body">
+          <div id="tl-sidebar"></div>
+          <div id="tl-tracks"></div>
+        </div>
+        <!-- 纵向模式（时间轴竖向） -->
+        <div id="tl-vtop" hidden>
+          <div id="tl-vcorner">时间</div>
+          <div id="tl-vheader"></div>
+        </div>
+        <div id="tl-vaxis" hidden></div>
+        <div id="tl-vtracks" hidden></div>
+        <svg id="tl-links"></svg>
+        <div id="tl-playhead" hidden></div>
+        <div id="tl-ghost" hidden></div>
+      </div>
+    </div>
+    <div id="tl-statusbar">
+      <span id="status-project"></span>
+      <span id="status-zoom"></span>
+      <span id="status-playhead"></span>
+      <span class="spacer"></span>
+      <span id="status-save"></span>
+      <span id="status-hint">滚轮＝缩放 · 拖动事件块/时间点＝联动拉伸时间线（Shift＝独立）· L＝切换 · 方向键＝独立微调</span>
+    </div>
+  </section>
+
+  <!-- ============ 大纲 ============ -->
+  <section id="tab-outline" class="tab">
+    <div id="out-toolbar" class="panel-toolbar">
+      <button id="out-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
+      <span class="sep"></span>
+      <span class="grp-label">结构</span>
+      <button id="out-add-premise" title="新建前提">＋ 前提</button>
+      <button id="out-add-act" title="新建一幕">＋ 幕</button>
+      <span class="sep"></span>
+      <button id="out-view-tree" class="active" title="树形大纲">🌲 树形</button>
+      <button id="out-view-board" title="卡片墙：按幕着色、拖拽排布">🗂️ 卡片墙</button>
+      <span class="sep"></span>
+      <span id="out-hint">节点可拖动调整层级 / 顺序 · 右键有更多操作</span>
+    </div>
+    <div id="out-body">
+      <div id="out-tree"></div>
+      <div id="out-board" hidden></div>
+    </div>
+    <div id="out-note" hidden>
+      <div id="out-note-head">
+        <span id="on-title">🗒️ 注释</span>
+        <span class="on-actions">
+          <button id="on-clear" title="清空注释">清空</button>
+          <button id="on-close" title="关闭注释面板">×</button>
+        </span>
+      </div>
+      <div id="on-toolbar"></div>
+      <div id="on-body" contenteditable="true" spellcheck="false"></div>
+    </div>
+  </section>
+
+  <!-- ============ 资料库 ============ -->
+  <section id="tab-library" class="tab">
+    <div id="lib-toolbar" class="panel-toolbar">
+      <button id="lib-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
+      <span class="sep"></span>
+      <span class="grp-label">资料库</span>
+      <button id="lib-new-entry" title="在当前分类下新建条目">＋ 条目</button>
+      <button id="lib-new-cat" title="新建分类">＋ 分类</button>
+      <span class="sep"></span>
+      <input id="lib-search" type="search" placeholder="搜索资料库 / 时间轴事件 / 文档 / 便签…"/>
+      <span class="spacer"></span>
+      <span id="lib-count" class="dim">条目可被时间轴事件块引用，悬停即可预览</span>
+    </div>
+    <div id="lib-body">
+      <div id="lib-cats"></div>
+      <div id="lib-main">
+        <div id="lib-list"></div>
+        <div id="lib-editor"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 文档 ============ -->
+  <section id="tab-document" class="tab">
+    <div id="doc-toolbar" class="panel-toolbar"></div>
+    <div id="doc-scroll"><div id="doc-page" contenteditable="true" spellcheck="false"></div></div>
+  </section>
+
+  <!-- ============ 便签 ============ -->
+  <section id="tab-notes" class="tab">
+    <div id="notes-toolbar" class="panel-toolbar">
+      <button id="notes-add">＋ 新建便签</button>
+      <span class="sep"></span>
+      <span class="grp-label">操作</span>
+      <button id="notes-color" title="更换选中便签的颜色">🎨 颜色</button>
+      <button id="notes-bring" title="把选中便签置顶">⬆ 置顶</button>
+      <button id="notes-delete" title="删除选中便签">🗑 删除</button>
+      <span class="sep"></span>
+      <span id="notes-hint">拖动便签标题栏移动 · 点击选中 · 双击标题栏换色 · 内容可直接编辑</span>
+    </div>
+    <div id="notes-board"></div>
+  </section>
+  </div>
+</main>
+
+<!-- ============ 时间轴内资料小窗 ============ -->
+<div id="ref-panel" hidden>
+  <div id="ref-panel-head">
+    <span id="rp-title">📚 资料卡片</span>
+    <span class="rp-actions">
+      <button id="rp-open-lib" title="在资料库页中打开这个条目">📖 打开资料库</button>
+      <button id="rp-close" title="关闭小窗">×</button>
+    </span>
+  </div>
+  <div id="ref-panel-chips"></div>
+  <div id="ref-panel-body"></div>
+</div>
+
+<!-- ============ 事件块编辑弹窗 ============ -->
+<div id="modal-mask" hidden>
+  <div id="modal">
+    <div id="modal-head">
+      <span id="modal-title">编辑事件块</span>
+      <div class="modal-actions">
+        <button id="modal-apply" class="primary">完成</button>
+        <button id="modal-cancel">取消</button>
+      </div>
+    </div>
+    <div id="modal-body">
+      <div id="modal-fields">
+        <label>标题 <input id="f-title" placeholder="显示在时间轴上的简短标题"/></label>
+        <label>剧情线 <select id="f-track" title="这个事件块处在哪条剧情线"></select></label>
+        <label>类型 <select id="f-type"></select></label>
+        <label>颜色 <input id="f-color" type="color" title="自定义块颜色"/></label>
+        <label>标注时间点 <select id="f-beat" title="这个事件块标注在哪个时间点上；拖动时间点（或块）时它会跟着一起走"></select></label>
+        <label>开始 <input id="f-start" type="number" step="0.1" min="0"/></label>
+        <label>结束 <input id="f-end" type="number" step="0.1" min="0"/></label>
+      </div>
+      <div id="modal-tags">
+        <label>标签（角色 / 重要物品 / 关键词，可添加多个，用于「🏷️ 标签」追踪专属时间线）
+          <div id="f-tags-wrap">
+            <div id="f-tags-chips"></div>
+            <input id="f-tags" list="tag-suggestions" placeholder="输入标签后回车添加，例如：主角、雨伞、信…"/>
+          </div>
+        </label>
+        <datalist id="tag-suggestions"></datalist>
+      </div>
+      <div id="modal-refs">
+        <label>关联资料（资料库条目，事件块右上角会显示 📚，悬停可预览 / 点击跳转）
+          <div id="f-refs-wrap">
+            <div id="f-refs-chips"></div>
+            <input id="f-refs" list="ref-suggestions" placeholder="输入资料库条目名后回车关联，例如：沈砚、旧雨伞…"/>
+          </div>
+        </label>
+        <datalist id="ref-suggestions"></datalist>
+      </div>
+      <div id="block-rt-toolbar" class="rt-toolbar"></div>
+      <div id="block-rt" contenteditable="true" spellcheck="false"></div>
+      <div id="modal-note">
+        <label>批注 <textarea id="f-note" rows="2" placeholder="给这个事件块添加批注，会以角标显示在块上…"></textarea></label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="context-menu" hidden></div>
+<div id="toast-box"></div>
+<input type="file" id="file-input" hidden/>
+
+<!-- ============ 导入总结弹窗 ============ -->
+<div id="summary-mask" hidden>
+  <div id="summary-panel">
+    <div id="summary-head">
+      <span id="summary-title">📦 修改包导入总结</span>
+      <button id="summary-close" title="关闭">×</button>
+    </div>
+    <div id="summary-body"></div>
+  </div>
+</div>
+
+<script src="../vendor/mammoth.browser.min.js"></script>
+<script src="../js/util.js"></script>
+<script src="../js/store.js"></script>
+<script src="../js/editor.js"></script>
+<script src="../js/library.js"></script>
+<script src="../js/timeline.js"></script>
+<script src="../js/tracks.js"></script>
+<script src="../js/flow.js"></script>
+<script src="../js/notes.js"></script>
+<script src="../js/outline.js"></script>
+<script src="../js/projects.js"></script>
+<script src="../js/app.js"></script>
+<script>(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  await sleep(400);
+  try {
+    // 1. 事件块弹窗内容过高时可滚动到底部（批注可见）
+    const first = document.querySelector('.block');
+    first.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+    await sleep(120);
+    const fTags = document.getElementById('f-tags');
+    for (let i = 0; i < 25; i++) {
+      fTags.value = '滚动标签' + i;
+      fTags.dispatchEvent(new KeyboardEvent('keydown', {key:'Enter', bubbles:true}));
+    }
+    document.getElementById('f-note').value = '很长的批注用于撑高弹窗内容\n'.repeat(30);
+    await sleep(200);
+    const mb = document.getElementById('modal-body');
+    if (!(mb.scrollHeight > mb.clientHeight + 20)) throw new Error('弹窗内容过高时未出现滚动: client=' + mb.clientHeight + ' scroll=' + mb.scrollHeight);
+    mb.scrollTop = mb.scrollHeight;
+    await sleep(120);
+    const modal = document.getElementById('modal');
+    const mr = modal.getBoundingClientRect();
+    const note = document.getElementById('modal-note').getBoundingClientRect();
+    if (note.bottom > mr.bottom + 2) throw new Error('滚动到底后批注仍不可见');
+    document.getElementById('modal-cancel').click();
+    await sleep(120);
+    // 2. 左侧面板文件多时可滚动到标签区
+    const ap = Store.activeProject();
+    for (let i = 0; i < 25; i++) Store.createFile(ap.id, '滚动文件' + i, null);
+    await sleep(200);
+    const panel = document.getElementById('project-panel');
+    if (!(panel.scrollHeight > panel.clientHeight + 20)) throw new Error('面板未随内容变长: ' + panel.scrollHeight + ' vs ' + panel.clientHeight);
+    panel.scrollTop = panel.scrollHeight;
+    await sleep(120);
+    const tagList = document.getElementById('pp-tag-list');
+    const tr = tagList.getBoundingClientRect();
+    const pr = panel.getBoundingClientRect();
+    if (!(tr.top < pr.bottom + 2)) throw new Error('滚动面板后标签区仍不可达');
+    const res = document.createElement('div'); res.id='smoke-result14';
+    res.textContent = 'SMOKE14 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result14';
+    res.textContent = 'SMOKE14 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();</script>
+</body>
+</html>

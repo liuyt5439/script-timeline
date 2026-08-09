@@ -405,31 +405,35 @@ window.Timeline = (function () {
     sc.addEventListener('mousedown', e => {
       if (e.button !== 1) return;
       e.preventDefault();
-      startPan(e.clientX, e.clientY);
+      startPan(sc, e.clientX, e.clientY);
     });
     $('#tl-tracks').addEventListener('mousedown', e => {
       if (e.button !== 0) return;
       if (e.target.closest('.block') || e.target.closest('.tl-add-track-area')) return;
-      startPan(e.clientX, e.clientY);
+      startPan(sc, e.clientX, e.clientY);
+    });
+    $('#tl-sidebar').addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
+      if (e.target.closest('input, button, .track-color')) return;
+      startPan(sc, e.clientX, e.clientY);
     });
     $('#tl-vtracks').addEventListener('mousedown', e => {
       if (e.button !== 0) return;
       if (e.target.closest('.block')) return;
-      startPan(e.clientX, e.clientY);
+      startPan(sc, e.clientX, e.clientY);
     });
   }
 
-  function startPan(clientX, clientY) {
-    const sc = scrollEl();
-    const sx = sc.scrollLeft, sy = sc.scrollTop;
+  function startPan(el, clientX, clientY) {
+    const sx = el.scrollLeft, sy = el.scrollTop;
     const ox = clientX, oy = clientY;
-    sc.classList.add('panning');
+    el.classList.add('panning');
     const move = ev => {
-      sc.scrollLeft = sx - (ev.clientX - ox);
-      sc.scrollTop = sy - (ev.clientY - oy);
+      el.scrollLeft = sx - (ev.clientX - ox);
+      el.scrollTop = sy - (ev.clientY - oy);
     };
     const up = () => {
-      sc.classList.remove('panning');
+      el.classList.remove('panning');
       document.removeEventListener('mousemove', move);
       document.removeEventListener('mouseup', up);
     };
@@ -486,5 +490,6 @@ window.Timeline = (function () {
     contentWidth, setPlayhead, ensureVisible, fit,
     zoomIn, zoomOut, unitFromClient, evenBeats,
     insertBeatAfter, insertBeatSmart, deleteBeat,
+    startPan,
   };
 })();

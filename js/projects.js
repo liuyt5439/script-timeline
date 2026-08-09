@@ -248,6 +248,11 @@ window.Projects = (function () {
       U.readFileAsText(f).then(text => {
         try {
           const report = Store.applyChangePackageFromText(text);
+          // 若修改包新增了文件，自动切换到它，让用户立刻看到
+          if (report.addedFiles && report.addedFiles.length) {
+            const ap = Store.activeProject();
+            if (ap) Store.setActiveFile(report.addedFiles[0], ap.id);
+          }
           Store.save();
           U.toast('修改包导入完成', 'ok');
           if (window.App && App.showImportSummary) App.showImportSummary(report);

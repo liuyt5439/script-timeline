@@ -188,12 +188,12 @@
 /* ---------------- 连线 ---------------- */
 #tl-links {
   position: absolute; top: 0; left: 0;
-  z-index: 3;
+  z-index: 5;   /* 画在事件块之上，避免被块挡住箭头与注释 */
   pointer-events: none;
   overflow: visible;
 }
 #tl-links .link-path { pointer-events: stroke; stroke: #8b93a3; stroke-width: 1.6; fill: none; }
-#tl-links .link-hit { pointer-events: stroke; stroke: transparent; stroke-width: 14; cursor: pointer; }
+#tl-links .link-hit { pointer-events: stroke; stroke: transparent; stroke-width: 10; cursor: pointer; }
 #tl-links .link-selected { stroke: var(--accent); stroke-width: 2.4; }
 #tl-links .link-label {
   pointer-events: none;
