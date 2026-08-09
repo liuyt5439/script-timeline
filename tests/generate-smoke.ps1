@@ -556,11 +556,12 @@ $tests = @{
     document.dispatchEvent(new MouseEvent('mouseup', {bubbles:true, clientX:x+dx, clientY:y+dy, shiftKey:!!shift}));
   };
   const near = (a, b, eps) => Math.abs(a - b) < (eps == null ? 0.02 : eps);
+  const center = b => (b.start + b.end) / 2;
   await sleep(400);
   try {
     if (Store.state.linkedMode !== true) throw new Error('默认应为联动模式');
     if (!document.getElementById('tl-beat-link')) throw new Error('联动模式按钮缺失');
-    // 重置为受控时间线，并给事件块明确标注时间点
+    // 重置为受控时间线，并给事件块明确标注时间点（块中点对齐时间点）
     Store.mutateSilent(p => {
       p.timeline.beats = [
         {id:'b1', pos:0, label:'T0'},
@@ -570,39 +571,52 @@ $tests = @{
       ];
       p.tracks = [{id:'t1', name:'线1', color:'#4f8cff', laneH:52, laneW:170}];
       p.blocks = [
-        {id:'x1', trackId:'t1', type:'event', title:'X1', html:'', beatId:'b3', offset:0, duration:0.4, start:2, end:2.4, color:'', note:'', tags:[], refs:[]},
-        {id:'x2', trackId:'t1', type:'event', title:'X2', html:'', beatId:'b3', offset:0, duration:0.3, start:2, end:2.3, color:'', note:'', tags:[], refs:[]},
-        {id:'x3', trackId:'t1', type:'event', title:'X3', html:'', beatId:'b2', offset:0, duration:0.3, start:1, end:1.3, color:'', note:'', tags:[], refs:[]},
-        {id:'x4', trackId:'t1', type:'event', title:'X4', html:'', beatId:'b4', offset:0.2, duration:0.4, start:3.2, end:3.6, color:'', note:'', tags:[], refs:[]},
+        {id:'x1', trackId:'t1', type:'event', title:'X1', html:'', beatId:'b3', offset:0, duration:0.4, start:1.8, end:2.2, color:'', note:'', tags:[], refs:[]},
+        {id:'x2', trackId:'t1', type:'event', title:'X2', html:'', beatId:'b3', offset:0, duration:0.3, start:1.85, end:2.15, color:'', note:'', tags:[], refs:[]},
+        {id:'x3', trackId:'t1', type:'event', title:'X3', html:'', beatId:'b2', offset:0, duration:0.3, start:0.85, end:1.15, color:'', note:'', tags:[], refs:[]},
+        {id:'x4', trackId:'t1', type:'event', title:'X4', html:'', beatId:'b4', offset:0.2, duration:0.4, start:3, end:3.4, color:'', note:'', tags:[], refs:[]},
       ];
       p.links = [];
     }, {skipRefresh:true});
     Store.resyncBlocks();
     Timeline.refresh();
     await sleep(120);
+    // 0. 居中对齐：块中点应位于其标注的时间点上
+    if (!near(center(Store.blockById('x1')), Store.beatById('b3').pos, 0.02)) throw new Error('块中点未对齐时间点: x1.center=' + center(Store.blockById('x1')));
     // 1. 拖动 x1（标注在 T2）→ T2、x1、x2 一起移动；x3（T1）、x4（T3）不动
     drag($('.block[data-id="x1"]'), 60, 0);
     await sleep(150);
     const b3 = Store.beatById('b3'), b4 = Store.beatById('b4');
     if (!near(b3.pos, 2.55, 0.03)) throw new Error('拖动事件块应带动其时间点: b3=' + b3.pos);
-    if (!near(Store.blockById('x1').start, b3.pos, 0.03)) throw new Error('块应自动定位到时间点: x1=' + Store.blockById('x1').start);
-    if (!near(Store.blockById('x2').start, b3.pos, 0.03)) throw new Error('同一时间点的另一事件应一起移动: x2=' + Store.blockById('x2').start);
-    if (!near(Store.blockById('x3').start, 1, 0.02)) throw new Error('其它时间点的事件不应移动: x3=' + Store.blockById('x3').start);
-    if (!near(Store.blockById('x4').start, 3.2, 0.02)) throw new Error('其它时间点的事件不应移动: x4=' + Store.blockById('x4').start);
+    if (!near(center(Store.blockById('x1')), b3.pos, 0.03)) throw new Error('块中点应自动定位到时间点: x1=' + center(Store.blockById('x1')));
+    if (!near(center(Store.blockById('x2')), b3.pos, 0.03)) throw new Error('同一时间点的另一事件应一起移动: x2=' + center(Store.blockById('x2')));
+    if (!near(center(Store.blockById('x3')), 1, 0.02)) throw new Error('其它时间点的事件不应移动: x3=' + center(Store.blockById('x3')));
+    if (!near(center(Store.blockById('x4')), 3.2, 0.02)) throw new Error('其它时间点的事件不应移动: x4=' + center(Store.blockById('x4')));
     if (!(b3.pos < b4.pos)) throw new Error('时间点不应跨越相邻节点');
+    // 1.5 上下拖动 = 手动排道（时间不变）
+    const b3p15 = Store.beatById('b3').pos, c15 = center(Store.blockById('x1'));
+    drag($('.block[data-id="x1"]'), 0, 56);
+    await sleep(150);
+    if (!(Store.blockById('x1').lane >= 1)) throw new Error('上下拖动未改变排道: lane=' + Store.blockById('x1').lane);
+    if (!near(center(Store.blockById('x1')), c15, 0.02)) throw new Error('排道拖动不应改变时间');
+    if (Store.beatById('b3').pos !== b3p15) throw new Error('排道拖动不应改变时间点');
+    // 1.6 恢复自动排道
+    Store.mutate('恢复自动', () => { Store.blockById('x1').lane = null; });
+    await sleep(100);
+    if (Store.blockById('x1').lane != null) throw new Error('恢复自动排道失败');
     // 2. 大幅拖动：T2 被卡在 T3 之前，永不跨越；块仍自动定位
     drag($('.block[data-id="x1"]'), 300, 0);
     await sleep(150);
     const b3p2 = Store.beatById('b3').pos;
     if (!(b3p2 < Store.beatById('b4').pos)) throw new Error('大幅拖动后时间点跨越了相邻节点');
-    if (!near(Store.blockById('x1').start, b3p2, 0.03)) throw new Error('大幅拖动后块未跟随时间点');
+    if (!near(center(Store.blockById('x1')), b3p2, 0.03)) throw new Error('大幅拖动后块未跟随时间点');
     // 3. Shift 拖动 = 独立：只移动 x2，时间点与其它块不动
-    const b3p3 = Store.beatById('b3').pos, x1s3 = Store.blockById('x1').start, x2s3 = Store.blockById('x2').start;
+    const b3p3 = Store.beatById('b3').pos, x1c3 = center(Store.blockById('x1')), x2c3 = center(Store.blockById('x2'));
     drag($('.block[data-id="x2"]'), -40, 0, true);
     await sleep(150);
-    if (Math.abs(Store.blockById('x2').start - x2s3) < 0.2) throw new Error('Shift 独立拖动未生效');
+    if (Math.abs(center(Store.blockById('x2')) - x2c3) < 0.2) throw new Error('Shift 独立拖动未生效');
     if (Store.beatById('b3').pos !== b3p3) throw new Error('Shift 独立拖动不应改变时间点');
-    if (Store.blockById('x1').start !== x1s3) throw new Error('Shift 独立拖动不应带动其它事件');
+    if (Math.abs(center(Store.blockById('x1')) - x1c3) > 0.01) throw new Error('Shift 独立拖动不应带动其它事件');
     // 4. 拖动时间点本身（抓柄）→ 它标注的事件块一起走
     const b2g = document.querySelector('.beat-marker[data-id="b2"] .beat-grabber');
     if (!b2g) throw new Error('找不到时间点抓柄');
@@ -611,27 +625,27 @@ $tests = @{
     await sleep(150);
     const b2p = Store.beatById('b2').pos;
     if (!near(b2p, b2p0 + 0.5, 0.05)) throw new Error('拖动时间点未移动: b2=' + b2p);
-    if (!near(Store.blockById('x3').start, b2p, 0.03)) throw new Error('时间点上的事件应跟随: x3=' + Store.blockById('x3').start);
-    if (!near(Store.blockById('x1').start, Store.beatById('b3').pos, 0.03)) throw new Error('其它时间点事件不应移动');
+    if (!near(center(Store.blockById('x3')), b2p, 0.03)) throw new Error('时间点上的事件应跟随: x3=' + center(Store.blockById('x3')));
+    if (!near(center(Store.blockById('x1')), Store.beatById('b3').pos, 0.03)) throw new Error('其它时间点事件不应移动');
     // 5. L 键切换独立模式：拖动只移动块，时间点不动
     document.dispatchEvent(new KeyboardEvent('keydown', {key:'l', bubbles:true}));
     await sleep(80);
     if (Store.state.linkedMode !== false) throw new Error('L 键切换失败');
-    const b3p5 = Store.beatById('b3').pos, x1s5 = Store.blockById('x1').start;
+    const b3p5 = Store.beatById('b3').pos, x1c5 = center(Store.blockById('x1'));
     drag($('.block[data-id="x1"]'), 40, 0);
     await sleep(150);
-    if (Math.abs(Store.blockById('x1').start - x1s5) < 0.15) throw new Error('独立模式拖动未生效');
+    if (Math.abs(center(Store.blockById('x1')) - x1c5) < 0.15) throw new Error('独立模式拖动未生效');
     if (Store.beatById('b3').pos !== b3p5) throw new Error('独立模式拖动不应改变时间点');
     // 6. 按钮切回联动
     document.getElementById('tl-beat-link').click();
     await sleep(80);
     if (Store.state.linkedMode !== true) throw new Error('按钮切换联动失败');
     // 7. 方向键微调 = 始终独立
-    const b3p7 = Store.beatById('b3').pos, x1s7 = Store.blockById('x1').start;
+    const b3p7 = Store.beatById('b3').pos, x1c7 = center(Store.blockById('x1'));
     Store.select({type:'block', id:'x1'});
     document.dispatchEvent(new KeyboardEvent('keydown', {key:'ArrowRight', bubbles:true}));
     await sleep(120);
-    if (Store.blockById('x1').start === x1s7) throw new Error('方向键微调未生效');
+    if (center(Store.blockById('x1')) === x1c7) throw new Error('方向键微调未生效');
     if (Store.beatById('b3').pos !== b3p7) throw new Error('方向键微调不应改变时间点');
     // 8. 弹窗里可查看 / 修改「标注时间点」，改后块自动定位
     const x1b8 = Store.blockById('x1');
@@ -646,20 +660,191 @@ $tests = @{
     await sleep(120);
     const x1b9 = Store.blockById('x1');
     if (x1b9.beatId !== 'b2') throw new Error('标注时间点未保存');
-    if (!near(x1b9.start, Store.beatById('b2').pos, 0.02)) throw new Error('改标注后块未定位到新时间点');
+    if (!near(center(x1b9), Store.beatById('b2').pos, 0.02)) throw new Error('改标注后块中点未定位到新时间点');
     // 9. 均分后块自动重新定位到自己的时间点
     Timeline.evenBeats();
     await sleep(120);
     const nb = Store.beats().slice().sort((a,c)=>a.pos-c.pos);
     if (!(nb.every((be,i)=> i===0 || Math.abs(be.pos - nb[i-1].pos - 1) < 1e-6))) throw new Error('均分失败');
     const x1b = Store.blockById('x1');
-    if (!near(x1b.start, Store.beatById(x1b.beatId).pos + (x1b.offset||0), 0.03)) throw new Error('均分后块未自动定位到时间点');
+    if (!near(center(x1b), Store.beatById(x1b.beatId).pos + (x1b.offset||0), 0.03)) throw new Error('均分后块未自动定位到时间点');
     const res = document.createElement('div'); res.id='smoke-result9';
     res.textContent = 'SMOKE9 PASS';
     document.body.appendChild(res);
   } catch(e) {
     const res = document.createElement('div'); res.id='smoke-result9';
     res.textContent = 'SMOKE9 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
+  '_smoke10.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  await sleep(400);
+  try {
+    // 时间轴内资料小窗
+    document.querySelector('[data-tab="timeline"]').click();
+    await sleep(150);
+    const badge = $('.block[data-id="k1"] .b-refs');
+    if (!badge) throw new Error('事件块缺少 📚 角标');
+    badge.dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(150);
+    const panel = document.getElementById('ref-panel');
+    if (panel.hidden) throw new Error('资料小窗未打开');
+    if (!document.getElementById('tab-timeline').classList.contains('active')) throw new Error('打开小窗不应离开时间轴');
+    const chips = document.querySelectorAll('#ref-panel-chips .rp-chip');
+    if (chips.length < 2) throw new Error('小窗应显示全部关联条目: ' + chips.length);
+    if (!$('#rp-title') || $('#rp-title').textContent.indexOf('沈砚') < 0) throw new Error('小窗标题未显示条目名: ' + ($('#rp-title')||{}).textContent);
+    // 小窗内切换到第二个关联
+    chips[1].dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(120);
+    if ($('#rp-title').textContent.indexOf('旧雨伞') < 0) throw new Error('小窗内切换关联失败');
+    // 小窗内点资料库中的引用 → 在小窗内继续切换
+    const inRef = $('#ref-panel-body .rp-html a.lib-ref') || $('#ref-panel-body .rp-refs .rp-chip');
+    if (inRef) {
+      inRef.dispatchEvent(new MouseEvent('click', {bubbles:true}));
+      await sleep(120);
+      if (panel.hidden) throw new Error('小窗内引用切换不应关闭小窗');
+    }
+    // 打开资料库：跳转到资料库页并打开该条目
+    document.getElementById('rp-open-lib').click();
+    await sleep(150);
+    if (!panel.hidden) throw new Error('打开资料库后小窗应关闭');
+    if (!document.getElementById('tab-library').classList.contains('active')) throw new Error('未跳转到资料库页');
+    if (!$('#le-name') || $('#le-name').value.indexOf('旧雨伞') < 0) throw new Error('资料库未打开对应条目');
+    // 文档里的 @引用 点击 → 跳转资料库
+    document.querySelector('[data-tab="document"]').click();
+    await sleep(150);
+    const doc = document.getElementById('doc-page');
+    doc.innerHTML = '<p>测试：点击 <a class="lib-ref" data-ref="e1">@沈砚（主角）</a> 应跳转资料库。</p>';
+    doc.querySelector('a.lib-ref').dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(150);
+    if (!document.getElementById('tab-library').classList.contains('active')) throw new Error('文档 @引用 点击未跳转到资料库');
+    if (!$('#le-name') || $('#le-name').value.indexOf('沈砚') < 0) throw new Error('文档 @引用 未打开对应条目');
+    const res = document.createElement('div'); res.id='smoke-result10';
+    res.textContent = 'SMOKE10 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result10';
+    res.textContent = 'SMOKE10 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
+  '_smoke11.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  await sleep(400);
+  try {
+    if (!Store.sessionBaselineAt()) throw new Error('会话起点未记录');
+    const origDoc = Store.state.project.document.html;
+    // 1. 做一批修改
+    Store.mutate('测试新增块', () => {
+      Store.blocks().push({id:'tblk', trackId:'t1', type:'event', title:'修改包测试块', html:'<p>x</p>', start:0.2, end:0.6, color:'', note:'', tags:[], refs:[], beatId:'b1', offset:0, duration:0.4});
+    });
+    Store.mutate('测试改节点', () => { Store.beatById('b1').label = '第1天 08:30'; });
+    Store.mutateSilent(p => { p.document.html = '<p>修改包测试文档</p>'; }, {skipRefresh:true});
+    Store.mutateLib('测试资料条目', lib => {
+      lib.entries.push({id:'te1', categoryId:null, name:'修改包条目', template:'', fields:[], html:'', tags:[], refs:[], status:'草稿', summary:'', createdAt:new Date().toISOString(), updatedAt:new Date().toISOString()});
+    });
+    Store.mutateLib('测试大纲节点', (lib, ol) => {
+      ol.nodes.push({id:'to1', parent:null, type:'premise', title:'修改包前提', summary:'', color:'', sort:99});
+    });
+    await sleep(100);
+    // 2. 导出修改包并验证内容
+    const pkg = JSON.parse(Store.exportChangePackageJSON());
+    if (!pkg || pkg.type !== 'change-package') throw new Error('修改包导出无效');
+    const fd = pkg.files && pkg.files.f1;
+    if (!fd) throw new Error('修改包缺少文件 f1 的修改');
+    if (!(fd.blocks.added||[]).some(b => b.id === 'tblk')) throw new Error('修改包缺少新增事件块');
+    if (!(fd.beats.modified||[]).some(m => m.id === 'b1')) throw new Error('修改包缺少节点修改');
+    if (!fd.document || fd.document.new.indexOf('修改包测试文档') < 0) throw new Error('修改包缺少文档修改');
+    if (!(pkg.library && (pkg.library.entries.added||[]).some(e => e.id === 'te1'))) throw new Error('修改包缺少资料库条目');
+    if (!(pkg.outline && (pkg.outline.nodes.added||[]).some(n => n.id === 'to1'))) throw new Error('修改包缺少大纲节点');
+    // 3. 撤销这些修改（模拟接收者的干净副本）
+    Store.mutate('撤销测试', () => {
+      const bs = Store.blocks(); const i = bs.findIndex(b => b.id === 'tblk'); if (i>=0) bs.splice(i,1);
+      Store.beatById('b1').label = '第1天 08:00';
+    });
+    Store.mutateSilent(p => { p.document.html = origDoc; }, {skipRefresh:true});
+    Store.mutateLib('撤销资料', lib => { const i = lib.entries.findIndex(e => e.id === 'te1'); if (i>=0) lib.entries.splice(i,1); });
+    Store.mutateLib('撤销大纲', (lib, ol) => { const i = ol.nodes.findIndex(n => n.id === 'to1'); if (i>=0) ol.nodes.splice(i,1); });
+    Store.resetSessionBaseline();
+    // 4. 应用修改包并验证
+    const report = Store.applyChangePackage(pkg);
+    if (!report.applied.some(s => s.indexOf('新增事件块') >= 0)) throw new Error('导入未应用新增事件块');
+    if (!report.applied.some(s => s.indexOf('修改时间节点') >= 0)) throw new Error('导入未应用节点修改');
+    if (!report.applied.some(s => s.indexOf('更新文档') >= 0)) throw new Error('导入未应用文档修改');
+    if (!report.applied.some(s => s.indexOf('新增资料库条目') >= 0)) throw new Error('导入未应用资料库条目');
+    if (!report.applied.some(s => s.indexOf('新增大纲节点') >= 0)) throw new Error('导入未应用大纲节点');
+    if (!Store.blockById('tblk')) throw new Error('导入后事件块缺失');
+    if (Store.beatById('b1').label !== '第1天 08:30') throw new Error('导入后节点标签未更新');
+    if (Store.state.project.document.html.indexOf('修改包测试文档') < 0) throw new Error('导入后文档未更新');
+    if (!Store.libEntryById('te1')) throw new Error('导入后资料条目缺失');
+    if (!Store.outlineNodeById('to1')) throw new Error('导入后大纲节点缺失');
+    // 5. 冲突检测：本地内容被改过，再导入应提示冲突并覆盖
+    Store.mutateSilent(p => { p.document.html = '<p>本地改过的内容</p>'; }, {skipRefresh:true});
+    const report2 = Store.applyChangePackage(pkg);
+    if (!report2.conflicts.some(s => s.indexOf('冲突') >= 0 || s.indexOf('覆盖') >= 0)) throw new Error('冲突未提示');
+    if (Store.state.project.document.html.indexOf('修改包测试文档') < 0) throw new Error('冲突后未覆盖为导入内容');
+    const res = document.createElement('div'); res.id='smoke-result11';
+    res.textContent = 'SMOKE11 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result11';
+    res.textContent = 'SMOKE11 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
+  '_smoke12.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  await sleep(400);
+  try {
+    // 打开大纲页
+    document.querySelector('[data-tab="outline"]').click();
+    await sleep(150);
+    // 选中一个节点 → 注释面板出现
+    const row = document.querySelector('.out-row[data-id="o2"]');
+    if (!row) throw new Error('找不到大纲节点 o2');
+    row.dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(120);
+    const panel = document.getElementById('out-note');
+    if (panel.hidden) throw new Error('选中节点后注释面板未出现');
+    if ($('#on-title').textContent.indexOf('第一幕') < 0) throw new Error('注释面板标题未更新');
+    // 写入注释
+    const body = document.getElementById('on-body');
+    body.innerHTML = '<p>第一幕的扩展注释内容</p>';
+    body.dispatchEvent(new Event('input', {bubbles:true}));
+    await sleep(450);
+    if (Store.outlineNodeById('o2').note.indexOf('扩展注释') < 0) throw new Error('注释未保存');
+    // 🗒️ 标记点亮
+    const badge = row.querySelector('.out-note-badge');
+    if (!badge || !badge.classList.contains('on')) throw new Error('注释标记未点亮');
+    // 用 🗒️ 按钮切换节点：面板更新并聚焦编辑器
+    const btn = document.querySelector('.out-row[data-id="o3"] .out-ops button[title^="写注释"]');
+    if (!btn) throw new Error('找不到注释按钮');
+    btn.dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(120);
+    if ($('#on-title').textContent.indexOf('发现信件') < 0) throw new Error('切换节点后注释面板未更新');
+    if (document.activeElement !== document.getElementById('on-body')) throw new Error('注释编辑器未聚焦');
+    // 关闭
+    document.getElementById('on-close').click();
+    if (!document.getElementById('out-note').hidden) throw new Error('关闭注释面板失败');
+    // 修改包应包含大纲节点的注释修改
+    const pkg = JSON.parse(Store.exportChangePackageJSON());
+    if (!pkg || !pkg.outline || !(pkg.outline.nodes.modified || []).some(m => m.id === 'o2')) throw new Error('修改包未包含大纲注释');
+    const res = document.createElement('div'); res.id='smoke-result12';
+    res.textContent = 'SMOKE12 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result12';
+    res.textContent = 'SMOKE12 FAIL: ' + e.message;
     document.body.appendChild(res);
   }
 })();

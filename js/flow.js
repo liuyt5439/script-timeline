@@ -18,7 +18,7 @@ window.Flow = (function () {
     if ($('#arrow-marker', svg)) return;
     const defs = document.createElementNS(NS, 'defs');
     defs.innerHTML =
-      '<marker id="arrow-marker" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">' +
+      '<marker id="arrow-marker" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="4.5" markerHeight="4.5" orient="auto-start-reverse">' +
       '<path d="M 0 1 L 9 5 L 0 9 z" fill="#8b93a3"/></marker>';
     svg.appendChild(defs);
   }

@@ -238,6 +238,27 @@ window.Projects = (function () {
     hiddenInput.click();
   }
 
+  // 导入「修改包」：应用本次修改并弹出总结
+  function pickChangePackage() {
+    hiddenInput.accept = '.json,application/json';
+    hiddenInput.onchange = () => {
+      const f = hiddenInput.files[0];
+      hiddenInput.value = '';
+      if (!f) return;
+      U.readFileAsText(f).then(text => {
+        try {
+          const report = Store.applyChangePackageFromText(text);
+          Store.save();
+          U.toast('修改包导入完成', 'ok');
+          if (window.App && App.showImportSummary) App.showImportSummary(report);
+        } catch (e) {
+          U.toast('修改包导入失败：' + e.message, 'err');
+        }
+      });
+    };
+    hiddenInput.click();
+  }
+
   /* ---------------- 初始化 ---------------- */
   function init() {
     $('#pp-new-project').addEventListener('click', () => {
@@ -260,5 +281,5 @@ window.Projects = (function () {
     render();
   }
 
-  return { init, render, togglePanel, pickImport };
+  return { init, render, togglePanel, pickImport, pickChangePackage };
 })();

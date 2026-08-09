@@ -30,15 +30,25 @@ window.Tracks = (function () {
     const res = {};
     p.tracks.forEach(t => {
       const bs = byTrack[t.id].slice().sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
-      const ends = [];
+      const ends = new Map();   // lane -> 该道当前最晚结束时间
       const assign = {};
+      // 先放置手动排道的块（用户上下拖动指定）
       bs.forEach(b => {
-        let lane = ends.findIndex(end => end <= b.start);
-        if (lane < 0) { lane = ends.length; ends.push(-Infinity); }
-        ends[lane] = b.end;
-        assign[b.id] = lane;
+        if (U.isNum(b.lane) && b.lane >= 0) {
+          assign[b.id] = b.lane;
+          ends.set(b.lane, Math.max(ends.has(b.lane) ? ends.get(b.lane) : -Infinity, b.end));
+        }
       });
-      res[t.id] = { count: Math.max(1, ends.length), assign };
+      // 其余自动分道：放进没有时间冲突的最靠前的道
+      bs.forEach(b => {
+        if (assign[b.id] != null) return;
+        let lane = 0;
+        while (ends.has(lane) && ends.get(lane) > b.start) lane++;
+        assign[b.id] = lane;
+        ends.set(lane, Math.max(ends.has(lane) ? ends.get(lane) : -Infinity, b.end));
+      });
+      const maxLane = Object.keys(assign).reduce((m, id) => Math.max(m, assign[id]), -1);
+      res[t.id] = { count: maxLane + 1, assign };
     });
     return res;
   }
@@ -58,6 +68,7 @@ window.Tracks = (function () {
     const el = document.createElement('div');
     el.className = 'block';
     el.dataset.id = b.id;
+    el.dataset.lane = lane;
     const ppu = Timeline.pxPerUnit();
     const durPx = Math.max((b.end - b.start) * ppu, 16);
     if (vMode) {
@@ -113,7 +124,13 @@ window.Tracks = (function () {
       const refEl = document.createElement('span');
       refEl.className = 'b-refs';
       refEl.textContent = '📚';
-      refEl.title = b.refs.length + ' 条关联资料（悬停预览）';
+      refEl.title = b.refs.length + ' 条关联资料（点击在时间轴内打开小窗）';
+      refEl.addEventListener('mousedown', e => e.stopPropagation());
+      refEl.addEventListener('click', e => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (window.Library) Library.openRefPanel(b.refs || [], (b.refs || [])[0]);
+      });
       el.appendChild(refEl);
     }
 
@@ -163,6 +180,9 @@ window.Tracks = (function () {
         { label: '📋 复制事件块', action: () => duplicateBlock(b.id) },
         { label: '🔗 从此块连线', action: () => Flow.beginLink(b.id) },
         { label: '播放头移到这里', action: () => Timeline.setPlayhead(b.start) },
+        ...(U.isNum(b.lane) ? [{ label: '↕ 恢复自动排道', action: () => {
+          Store.mutate('恢复自动排道', () => { b.lane = null; });
+        } }] : []),
         { sep: true },
         { label: '删除此块', danger: true, action: () => deleteBlock(b.id) },
       ]);
@@ -182,6 +202,15 @@ window.Tracks = (function () {
       const maxU = Store.timelineExtent() + 2;
       el.classList.add('dragging');
 
+      // 上下拖动 = 调整所在道（手动排道，方便把排太紧的事件分开、看清连线）
+      const tr = Store.trackOf(b.trackId);
+      const laneSize = vMode
+        ? (tr && tr.laneW) || LANE_W()
+        : (tr && tr.laneH) || LANE_H();
+      const curLane = parseInt(el.dataset.lane, 10) || 0;
+      const startCross = geom().crossPos(e);
+      const laneOf = ev => Math.max(0, curLane + Math.round(geom().crossDelta(ev, startCross) / laneSize));
+
       // 联动模式（默认）：拖动事件块 = 拖动它「标注」的时间点，整体移动
       // 同一时间点的其它事件块一起走，时间点永不跨越相邻节点；按住 Shift = 独立移动
       const stretchMode = Store.state.linkedMode !== e.shiftKey;
@@ -193,7 +222,7 @@ window.Tracks = (function () {
           const i = bs.findIndex(x => x.id === anchor.id);
           anchorLo = i > 0 ? bs[i - 1].pos + 0.06 : -Infinity;
           anchorHi = i < bs.length - 1 ? bs[i + 1].pos - 0.06 : Infinity;
-          anchorOffset = b.start - anchor.pos;
+          anchorOffset = (b.start + b.end) / 2 - anchor.pos;   // 居中：时间点对齐块中点
           anchorEl = U.$(vMode ? '.vbeat-marker[data-id="' + anchor.id + '"]' : '.beat-marker[data-id="' + anchor.id + '"]');
         }
       }
@@ -205,13 +234,16 @@ window.Tracks = (function () {
         let ps = s, pe = s + dur;
         if (stretchMode && anchor) {
           const np = U.clamp(anchor.pos + (s - origStart), anchorLo, anchorHi);
-          ps = np + anchorOffset;
+          ps = np + anchorOffset - dur / 2;
           pe = ps + dur;
           if (anchorEl) anchorEl.style[vMode ? 'top' : 'left'] = (np * ppu) + 'px';
         }
         const durPx = Math.max((pe - ps) * ppu, 16);
         if (vMode) { el.style.top = (ps * ppu) + 'px'; el.style.height = durPx + 'px'; }
         else { el.style.left = (ps * ppu) + 'px'; el.style.width = durPx + 'px'; }
+        const tl = laneOf(ev);
+        if (vMode) el.style.left = (tl * laneSize + 4) + 'px';
+        else el.style.top = (tl * laneSize + 4) + 'px';
         Flow.render();
       };
       const up = ev => {
@@ -221,16 +253,26 @@ window.Tracks = (function () {
         let s = origStart + geom().clientDelta(ev, startClient) / ppu;
         if (!ev.altKey) s = Math.round(s * 20) / 20;
         s = U.clamp(s, 0, maxU - dur);
+        const tl = laneOf(ev);
+        const laneChanged = tl !== curLane;
         if (stretchMode && anchor) {
           const np = U.clamp(anchor.pos + (s - origStart), anchorLo, anchorHi);
-          if (Math.abs(np - anchor.pos) > 0.001) {
-            Store.mutate('联动移动时间点', () => Store.moveBeat(anchor.id, anchor.pos + (s - origStart)));
+          const timeChanged = Math.abs(np - anchor.pos) > 0.001;
+          if (timeChanged || laneChanged) {
+            Store.mutate(laneChanged ? '移动事件块 / 调整排道' : '联动移动时间点', () => {
+              if (timeChanged) Store.moveBeat(anchor.id, anchor.pos + (s - origStart));
+              if (laneChanged) b.lane = tl;
+            });
           } else {
             Flow.render();
           }
         } else {
-          if (Math.abs(s - origStart) > 0.001) {
-            Store.mutate('移动事件块', () => Store.setBlockSpan(b, s, s + dur));
+          const timeChanged = Math.abs(s - origStart) > 0.001;
+          if (timeChanged || laneChanged) {
+            Store.mutate(laneChanged ? '移动事件块 / 调整排道' : '移动事件块', () => {
+              if (timeChanged) Store.setBlockSpan(b, s, s + dur);
+              if (laneChanged) b.lane = tl;
+            });
           } else {
             Flow.render();
           }

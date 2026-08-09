@@ -554,6 +554,7 @@ window.Library = (function () {
   function openEntry(id) {
     const e = Store.libEntryById(id);
     if (!e) return;
+    hideRefPanel();
     ui.search = '';
     const si = $('#lib-search'); if (si) si.value = '';
     ui.catFilter = e.categoryId || NONE;
@@ -700,15 +701,105 @@ window.Library = (function () {
       const tmpl = Store.LIB_TEMPLATES[x.template] || Store.LIB_TEMPLATES[''];
       return '<div class="lt-row" data-ref="' + x.id + '">' + (tmpl.icon || '📄') + ' ' + U.escapeHtml(x.name) + '</div>';
     }).join('');
-    showTip(e.clientX, e.clientY, '<div class="lt-head">📚 关联资料（' + ids.length + '）</div>' + rows + '<div class="lt-foot">点击打开资料库条目</div>');
+    showTip(e.clientX, e.clientY, '<div class="lt-head">📚 关联资料（' + ids.length + '）</div>' + rows + '<div class="lt-foot">点击在时间轴内打开资料小窗</div>');
     U.$$('.lt-row', tipEl).forEach(row => {
       row.addEventListener('click', ev => {
         ev.stopPropagation();
         const id = row.dataset.ref;
         hideTooltip();
-        openEntry(id);
+        openRefPanel(ids, id);
       });
     });
+  }
+
+  /* ---------------- 时间轴内资料小窗 ---------------- */
+  let panelCtx = [];      // 小窗当前可切换的条目 id
+  let panelActive = null; // 当前显示的条目 id
+
+  function renderRefPanel() {
+    const panel = $('#ref-panel');
+    if (!panel) return;
+    const e = Store.libEntryById(panelActive);
+    if (!e) { panel.hidden = true; return; }
+    const chips = $('#ref-panel-chips');
+    chips.innerHTML = '';
+    panelCtx.forEach(id => {
+      const x = Store.libEntryById(id);
+      if (!x) return;
+      const c = document.createElement('button');
+      c.className = 'rp-chip' + (id === panelActive ? ' active' : '');
+      c.textContent = (Store.LIB_TEMPLATES[x.template] || { icon: '📄' }).icon + ' ' + x.name;
+      c.title = '点击查看';
+      c.addEventListener('click', () => { panelActive = id; renderRefPanel(); });
+      chips.appendChild(c);
+    });
+
+    $('#rp-title').textContent = '📚 资料卡片 · ' + e.name;
+    const body = $('#ref-panel-body');
+    body.innerHTML = '';
+    const tmpl = Store.LIB_TEMPLATES[e.template] || Store.LIB_TEMPLATES[''];
+    const cat = Store.libEntryCategory(e);
+    const meta = document.createElement('div');
+    meta.className = 'rp-meta';
+    meta.textContent = (cat.icon || '') + ' ' + cat.name + ' · ' + tmpl.name + ' · ' + (e.status || '草稿');
+    body.appendChild(meta);
+    if (e.summary) {
+      const s = document.createElement('div');
+      s.className = 'rp-summary';
+      s.textContent = e.summary;
+      body.appendChild(s);
+    }
+    if (e.fields && e.fields.length) {
+      const f = document.createElement('div');
+      f.className = 'rp-fields';
+      e.fields.forEach(fd => {
+        if (!String(fd.value || '').trim()) return;
+        const row = document.createElement('div');
+        row.className = 'rp-field';
+        row.innerHTML = '<b>' + U.escapeHtml(fd.label || '') + '</b><span>' + U.escapeHtml(fd.value) + '</span>';
+        f.appendChild(row);
+      });
+      if (f.children.length) body.appendChild(f);
+    }
+    if (e.html && U.stripHtml(e.html).trim()) {
+      const h = document.createElement('div');
+      h.className = 'rp-html';
+      h.innerHTML = e.html;
+      body.appendChild(h);
+    }
+    const myRefs = (e.refs || []).map(id => Store.libEntryById(id)).filter(Boolean);
+    if (myRefs.length) {
+      const r = document.createElement('div');
+      r.className = 'rp-refs';
+      r.innerHTML = '<span class="lbl">引用：</span>';
+      myRefs.forEach(x => {
+        const b = document.createElement('button');
+        b.className = 'rp-chip';
+        b.textContent = (Store.LIB_TEMPLATES[x.template] || { icon: '📄' }).icon + ' ' + x.name;
+        b.addEventListener('click', () => { panelActive = x.id; renderRefPanel(); });
+        r.appendChild(b);
+      });
+      body.appendChild(r);
+    }
+    panel.hidden = false;
+  }
+
+  function openRefPanel(ids, activeId) {
+    const list = (ids || []).filter(id => Store.libEntryById(id));
+    if (!list.length) { U.toast('这里还没有可查看的资料关联', 'err'); return; }
+    panelCtx = list;
+    panelActive = list.includes(activeId) ? activeId : list[0];
+    renderRefPanel();
+  }
+
+  function openRefEntry(id) {
+    if (!Store.libEntryById(id)) return;
+    openRefPanel([id], id);
+  }
+
+  function hideRefPanel() {
+    const panel = $('#ref-panel');
+    if (panel) panel.hidden = true;
   }
 
   // 在编辑器里插入 @引用
@@ -759,7 +850,17 @@ window.Library = (function () {
     document.addEventListener('click', e => {
       const a = e.target.closest ? e.target.closest('.lib-ref') : null;
       if (!a) return;
-      if (a.closest('[contenteditable="true"]')) return; // 编辑状态下不跳转
+      // 资料小窗内的引用：在小窗内切换（不跳走）
+      if (a.closest('#ref-panel')) {
+        e.preventDefault();
+        e.stopPropagation();
+        const pid = a.getAttribute('data-ref');
+        if (pid) openRefEntry(pid);
+        return;
+      }
+      // 用户正在选中链接文字（编辑中）时不跳转，允许改文字
+      const sel = window.getSelection && window.getSelection();
+      if (sel && !sel.isCollapsed && sel.anchorNode && a.contains(sel.anchorNode)) return;
       e.preventDefault();
       e.stopPropagation();
       const id = a.getAttribute('data-ref');
@@ -767,7 +868,7 @@ window.Library = (function () {
     });
     document.addEventListener('mouseover', e => {
       const a = e.target.closest ? e.target.closest('.lib-ref') : null;
-      if (a && !a.closest('[contenteditable="true"]')) {
+      if (a) {
         const id = a.getAttribute('data-ref');
         if (id) showRefTooltip(e, id);
       }
@@ -807,13 +908,41 @@ window.Library = (function () {
         ui.editingId = null;
         ui.catFilter = ALL;
         ui.search = '';
+        hideRefPanel();
         render();
       } else if (ap) {
         render();
       }
     });
+
+    // 资料小窗：打开资料库 / 关闭 / 拖动
+    $('#rp-open-lib').addEventListener('click', () => {
+      if (panelActive) { const id = panelActive; hideRefPanel(); openEntry(id); }
+    });
+    $('#rp-close').addEventListener('click', hideRefPanel);
+    (function bindPanelDrag() {
+      const head = $('#ref-panel-head');
+      const panel = $('#ref-panel');
+      head.addEventListener('mousedown', e => {
+        if (e.target.closest('button')) return;
+        e.preventDefault();
+        const sx = e.clientX, sy = e.clientY;
+        const ox = panel.offsetLeft, oy = panel.offsetTop;
+        const move = ev => {
+          panel.style.left = U.clamp(ox + ev.clientX - sx, 0, window.innerWidth - 120) + 'px';
+          panel.style.top = U.clamp(oy + ev.clientY - sy, 0, window.innerHeight - 60) + 'px';
+        };
+        const up = () => {
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('mouseup', up);
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+      });
+    })();
+
     render();
   }
 
-  return { init, render, openEntry, showRefTooltip, showBlockRefs, hideTooltip, hideTooltipSoon, pickRefInsert };
+  return { init, render, openEntry, openRefPanel, openRefEntry, hideRefPanel, showRefTooltip, showBlockRefs, hideTooltip, hideTooltipSoon, pickRefInsert };
 })();

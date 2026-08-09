@@ -359,6 +359,17 @@ window.App = (function () {
         U.download(title + '_项目.json', json, 'application/json');
         U.toast('项目已导出（含资料库与大纲）', 'ok');
       } },
+      { label: '📦 导出本次编辑的修改（修改包）' + sessionStartLabel(), action: () => {
+        Store.save();
+        const json = Store.exportChangePackageJSON();
+        if (!json) { U.toast('本次还没有修改内容，先编辑点什么吧', 'err'); return; }
+        U.download('修改包_' + stamp + '.json', json, 'application/json');
+        U.toast('本次修改已导出（共 ' + packageCountLabel() + ' 项），可发给协作者导入', 'ok');
+      } },
+      { label: '↺ 重新记录本次修改起点（从此刻开始算）', action: () => {
+        Store.resetSessionBaseline();
+        U.toast('已重新记录修改起点，之后的编辑将计入下次导出的修改包', 'ok');
+      } },
       { sep: true },
       { label: '📄 导出文档（HTML）', action: () => {
         U.download(title + '_文档.html', Store.state.project.document.html, 'text/html;charset=utf-8');
@@ -373,7 +384,73 @@ window.App = (function () {
     U.showMenu(x, y, [
       { label: '📦 导入项目文件（作为新项目加入）', action: () => Projects.pickImport(false) },
       { label: '🗂️ 导入工作区（替换全部项目）', action: () => Projects.pickImport(true) },
+      { label: '📦 导入修改包（应用修改并出总结）', action: () => Projects.pickChangePackage() },
     ]);
+  }
+
+  function sessionStartLabel() {
+    const t = Store.sessionBaselineAt();
+    if (!t) return '';
+    const d = new Date(t);
+    const hh = String(d.getHours()).padStart(2, '0');
+    const mm = String(d.getMinutes()).padStart(2, '0');
+    return '（起点 ' + hh + ':' + mm + '）';
+  }
+
+  function packageCountLabel() {
+    const pkg = JSON.parse(Store.exportChangePackageJSON() || 'null');
+    if (!pkg) return 0;
+    let n = 0;
+    Object.keys(pkg.files || {}).forEach(fid => {
+      const fd = pkg.files[fid];
+      ['beats', 'tracks', 'blocks', 'links', 'notes'].forEach(k => {
+        if (fd[k]) n += (fd[k].added || []).length + (fd[k].modified || []).length + (fd[k].removed || []).length;
+      });
+      if (fd.document) n++;
+      if (fd.addedFile || fd.removed) n++;
+    });
+    if (pkg.library) {
+      ['categories', 'entries'].forEach(k => {
+        if (pkg.library[k]) n += (pkg.library[k].added || []).length + (pkg.library[k].modified || []).length + (pkg.library[k].removed || []).length;
+      });
+    }
+    if (pkg.outline && pkg.outline.nodes) {
+      n += (pkg.outline.nodes.added || []).length + (pkg.outline.nodes.modified || []).length + (pkg.outline.nodes.removed || []).length;
+    }
+    return n;
+  }
+
+  /* ---------------- 导入总结弹窗 ---------------- */
+  function showImportSummary(report) {
+    const mask = $('#summary-mask');
+    const body = $('#summary-body');
+    body.innerHTML = '';
+    const total = report.applied.length + report.conflicts.length;
+    const sec = (title, cls, items) => {
+      if (!items.length) return;
+      const d = document.createElement('div');
+      d.className = 'sum-sec';
+      d.innerHTML = '<div class="sum-sec-title">' + title + '（' + items.length + '）</div>';
+      const ul = document.createElement('ul');
+      items.forEach(it => {
+        const li = document.createElement('li');
+        li.className = cls;
+        li.textContent = it;
+        ul.appendChild(li);
+      });
+      d.appendChild(ul);
+      body.appendChild(d);
+    };
+    if (!total) {
+      body.innerHTML = '<div class="sum-empty">这个修改包在当前项目中没有产生实际变更（内容可能已经一致）。</div>';
+    }
+    sec('✅ 已应用', 'sum-ok', report.applied);
+    sec('⚠️ 冲突（以导入内容覆盖）', 'sum-warn', report.conflicts);
+    sec('⏭️ 跳过', 'sum-err', report.skipped);
+    if (!report.applied.length && report.conflicts.length) {
+      body.appendChild(Object.assign(document.createElement('div'), { className: 'sum-warn', textContent: '没有新增/删除操作，但存在覆盖性修改，请留意。' }));
+    }
+    mask.hidden = false;
   }
 
   /* ---------------- 顺序浏览 ---------------- */
@@ -423,6 +500,9 @@ window.App = (function () {
 
     if (e.key === 'Escape') {
       if (!$('#modal-mask').hidden) { closeModal(); return; }
+      if (!$('#summary-mask').hidden) { $('#summary-mask').hidden = true; return; }
+      if (!$('#out-note').hidden) { $('#out-note').hidden = true; return; }
+      if (window.Library && !$('#ref-panel').hidden) { Library.hideRefPanel(); return; }
       if (Store.state.linkFrom) { Flow.cancelLink(); return; }
       U.hideMenu();
       Store.select(null);
@@ -496,9 +576,10 @@ window.App = (function () {
       '<li>每条<b>剧情线（轨道）</b>代表一条故事线，同一时间多条线并行 = 平行发生的事件</li>' +
       '<li><b>＋ 事件块</b>：在播放头处新建；拖动移动、拖左右边缘改变时长</li>' +
       '<li><b>双击事件块</b>：编辑标题、类型、颜色、时间与详细内容（富文本）</li>' +
-      '<li><b>事件块标注到时间点</b>：每个事件块都归属一个具体时间点（编辑弹窗里可改「标注时间点」），位置由该时间点<b>自动定位</b>，不会越拖越乱</li>' +
+      '<li><b>事件块标注到时间点</b>：每个事件块都归属一个具体时间点（编辑弹窗里可改「标注时间点」），<b>时间点对齐块的中央</b>，位置由时间点自动定位，不会越拖越乱</li>' +
       '<li><b>🔗 联动</b>（默认开启）：拖动事件块或时间点＝<b>整体移动</b>——它标注的时间点带着同时间点的所有事件一起走，<b>时间点永远不会互相跨越</b>；<b>按住 Shift 拖动</b>＝只移动选中的对象（改动具体内容时用）；<b>方向键</b>＝独立微调；<b>L</b>＝切换联动 / 独立</li>' +
-      '<li>右键事件块：复制 / 删除 / 连线；重叠的事件块会自动分道堆叠</li>' +
+      '<li>重叠的事件块会自动分道堆叠；排太紧时<b>上下拖动事件块可手动换行</b>（右键「恢复自动排道」可还原）</li>' +
+      '<li>右键事件块：复制 / 删除 / 连线</li>' +
       '<li><b>连线</b>：选中一个块后点击工具栏「连线」，再点目标块，画出因果箭头</li>' +
       '<li><b>▶ 顺序</b>：按时间顺序逐个浏览所有事件；<b>聚焦</b>：只看一条剧情线</li>' +
       '</ul></div>' +
@@ -515,12 +596,14 @@ window.App = (function () {
       '<li>挂在<b>项目</b>下，全项目共享：分类树（世界设定 / 角色 / 地点 / 物品 / 组织 / 术语 / 研究 / 灵感）+ 自由分类</li>' +
       '<li>条目支持<b>模板卡片</b>：角色卡（外貌/性格/背景/目标/动机/关系/弧光）、地点卡、物品卡、设定卡，字段可增删改名</li>' +
       '<li>每个条目有富文本正文、标签、状态、摘要，可互相<b>引用（@提及）</b></li>' +
-      '<li>给时间轴事件块添加「关联资料」后，事件块右上角出现 📚，<b>鼠标悬停即可预览</b>资料内容，点击直接跳转</li>' +
+      '<li>给时间轴事件块添加「关联资料」后，事件块右上角出现 📚：<b>鼠标悬停预览</b>，<b>点击会在时间轴内打开资料小窗</b>（可切换多个关联、一键跳到资料库页，不打断创作）</li>' +
       '<li>条目页会自动列出「出现在哪些时间轴事件 / 被哪些条目引用」，点条目可直接跳回时间轴</li>' +
       '<li>顶部搜索框可<b>全局检索</b>：资料库、时间轴事件、文档、便签</li>' +
+      '<li>文档 / 正文里的 <b>@引用</b> 可以直接<b>点击跳转到资料库</b>对应条目（选中链接文字时不跳转，方便修改）</li>' +
       '</ul></div>' +
       '<div class="help-sec"><h4>🗂️ 大纲（前提 → 幕 → 章节 → 节拍）</h4><ul>' +
       '<li><b>树形</b>：拖拽节点调整层级 / 顺序，点 📝 编辑每层梗概，＋ 新建子节点</li>' +
+      '<li><b>🗒️ 每小节注释</b>：选中任一节点（或点行上的 🗒️），底部会出现富文本注释面板，可针对这一小节写扩展内容、备注、设定细节等，自动保存；有注释的节点会带 🗒️ 标记</li>' +
       '<li><b>卡片墙</b>：按幕分列着色，章节卡片可拖到其它幕，节拍以小卡片列在章节内</li>' +
       '<li>右键节点可重命名 / 新建子节点 / 删除；幕色可自定义，子节点自动继承</li>' +
       '</ul></div>' +
@@ -534,7 +617,12 @@ window.App = (function () {
       '<span><b>Ctrl+S</b> 立即保存</span>' +
       '<span><b>Alt+滚轮</b> 垂直滚动</span>' +
       '</div></div>' +
-      '<div class="help-sec"><h4>💾 数据</h4><p>所有内容自动保存在浏览器本地；建议定期用「导出 → 项目 JSON」备份，之后可随时「导入」恢复。项目文件是纯文本 JSON，方便你用其他工具处理或迁移。</p></div>' +
+      '<div class="help-sec"><h4>💾 数据 / 🤝 多人协作</h4><p>所有内容自动保存在浏览器本地；建议定期用「导出 → 项目 JSON」备份，之后可随时「导入」恢复。项目文件是纯文本 JSON，方便你用其他工具处理或迁移。</p><ul>' +
+      '<li><b>修改包</b>：打开项目后会自动记录「本次修改的起点」；导出菜单点「导出本次编辑的修改」即可把这段时间内的改动打包（时间轴 / 文档 / 资料库 / 大纲），发给协作者</li>' +
+      '<li>对方在「导入」菜单选「导入修改包」即可把改动合并进当前项目，并弹出<b>中文总结</b>：新增 / 修改 / 删除了什么、哪些是冲突覆盖、哪些被跳过</li>' +
+      '<li>建议协作时以同一份项目文件为基线（先导出 / 导入一次项目），双方 id 一致合并最干净；即使不一致也会按文件名匹配并提示</li>' +
+      '<li>「↺ 重新记录本次修改起点」可随时开启一段新的记录区间</li>' +
+      '</ul></div>' +
       '</div></div>';
     document.body.appendChild(d);
     d.addEventListener('mousedown', e => { if (e.target === d) d.remove(); });
@@ -589,14 +677,16 @@ window.App = (function () {
       const s = parseFloat($('#f-start').value);
       const e = parseFloat($('#f-end').value);
       const dur = (U.isNum(s) && U.isNum(e) && e > s) ? e - s : 0.8;
-      $('#f-start').value = be.pos;
-      $('#f-end').value = U.isNum(be.pos) ? (be.pos + dur) : dur;
+      $('#f-start').value = be.pos - dur / 2;
+      $('#f-end').value = be.pos + dur / 2;
     });
 
     U.$$('.tab-btn').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
     $('#modal-apply').addEventListener('click', applyBlockEditor);
     $('#modal-cancel').addEventListener('click', closeModal);
     $('#modal-mask').addEventListener('mousedown', e => { if (e.target === $('#modal-mask')) closeModal(); });
+    $('#summary-close').addEventListener('click', () => { $('#summary-mask').hidden = true; });
+    $('#summary-mask').addEventListener('mousedown', e => { if (e.target === $('#summary-mask')) $('#summary-mask').hidden = true; });
   }
 
   function init() {

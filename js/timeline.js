@@ -43,6 +43,9 @@ window.Timeline = (function () {
     // 事件交互时沿时间方向的客户端位移
     clientDelta: (e, s) => (isV() ? e.clientY : e.clientX) - s,
     clientPos: e => isV() ? e.clientY : e.clientX,
+    // 事件交互时沿轨道方向（垂直于时间轴）的客户端位置 / 位移
+    crossPos: e => isV() ? e.clientX : e.clientY,
+    crossDelta: (e, s) => (isV() ? e.clientX : e.clientY) - s,
     // 鼠标位置→单位
     unitFromClient: (cx, cy) => {
       const sc = scrollEl();

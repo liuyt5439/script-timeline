@@ -261,6 +261,43 @@ main#workbench { display: flex; height: calc(100% - 48px); min-height: 0; }
 .help-close:hover { color: var(--danger); }
 .help-body { padding: 14px 18px; overflow-y: auto; }
 
+/* 导入总结弹窗 */
+#summary-mask {
+  position: fixed; inset: 0;
+  background: rgba(0,0,0,.55);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 140;
+}
+#summary-panel {
+  width: 620px;
+  max-width: 92vw;
+  max-height: 82vh;
+  background: var(--bg-2);
+  border: 1px solid var(--border-light);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  display: flex; flex-direction: column;
+  overflow: hidden;
+}
+#summary-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px; font-weight: 600;
+}
+#summary-head button {
+  background: transparent; border: none; color: var(--text-dim);
+  font-size: 18px; padding: 0 6px;
+}
+#summary-head button:hover { color: var(--danger); }
+#summary-body { padding: 12px 16px 18px; overflow-y: auto; font-size: 12.5px; line-height: 1.8; }
+#summary-body .sum-sec { margin-bottom: 10px; }
+#summary-body .sum-sec-title { font-weight: 700; font-size: 12.5px; color: var(--text); margin-bottom: 4px; }
+#summary-body .sum-ok { color: var(--text-dim); padding-left: 2px; }
+#summary-body .sum-warn { color: #fbbf24; }
+#summary-body .sum-err { color: #fca5a5; }
+#summary-body .sum-empty { color: var(--text-faint); }
+
 /* ---------------- 滚动条 ---------------- */
 ::-webkit-scrollbar { width: 10px; height: 10px; }
 ::-webkit-scrollbar-thumb { background: #3a3f4c; border-radius: 5px; border: 2px solid var(--bg); }

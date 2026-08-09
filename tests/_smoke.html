@@ -149,6 +149,17 @@
       <div id="out-tree"></div>
       <div id="out-board" hidden></div>
     </div>
+    <div id="out-note" hidden>
+      <div id="out-note-head">
+        <span id="on-title">🗒️ 注释</span>
+        <span class="on-actions">
+          <button id="on-clear" title="清空注释">清空</button>
+          <button id="on-close" title="关闭注释面板">×</button>
+        </span>
+      </div>
+      <div id="on-toolbar"></div>
+      <div id="on-body" contenteditable="true" spellcheck="false"></div>
+    </div>
   </section>
 
   <!-- ============ 资料库 ============ -->
@@ -195,6 +206,19 @@
   </section>
   </div>
 </main>
+
+<!-- ============ 时间轴内资料小窗 ============ -->
+<div id="ref-panel" hidden>
+  <div id="ref-panel-head">
+    <span id="rp-title">📚 资料卡片</span>
+    <span class="rp-actions">
+      <button id="rp-open-lib" title="在资料库页中打开这个条目">📖 打开资料库</button>
+      <button id="rp-close" title="关闭小窗">×</button>
+    </span>
+  </div>
+  <div id="ref-panel-chips"></div>
+  <div id="ref-panel-body"></div>
+</div>
 
 <!-- ============ 事件块编辑弹窗 ============ -->
 <div id="modal-mask" hidden>
@@ -245,6 +269,17 @@
 <div id="context-menu" hidden></div>
 <div id="toast-box"></div>
 <input type="file" id="file-input" hidden/>
+
+<!-- ============ 导入总结弹窗 ============ -->
+<div id="summary-mask" hidden>
+  <div id="summary-panel">
+    <div id="summary-head">
+      <span id="summary-title">📦 修改包导入总结</span>
+      <button id="summary-close" title="关闭">×</button>
+    </div>
+    <div id="summary-body"></div>
+  </div>
+</div>
 
 <script src="../vendor/mammoth.browser.min.js"></script>
 <script src="../js/util.js"></script>

@@ -118,6 +118,7 @@ window.Store = (function () {
       if (!OUTLINE_TYPES.some(t => t.id === n.type)) n.type = 'chapter';
       n.title = n.title || '未命名';
       n.summary = n.summary || '';
+      n.note = n.note || '';
       n.color = n.color || '';
       n.sort = U.isNum(n.sort) ? n.sort : 0;
     });
@@ -212,6 +213,13 @@ window.Store = (function () {
         b.duration = Math.max(0.15, (b.end || 0) - (b.start || 0));
       }
     });
+    // 居中对齐迁移（一次性）：旧数据 offset 表示「起点偏移」，转为「中点偏移」以保持位置不变
+    if (d.anchorCenter !== true) {
+      d.blocks.forEach(b => {
+        if (U.isNum(b.offset) && U.isNum(b.duration)) b.offset += b.duration / 2;
+      });
+      d.anchorCenter = true;
+    }
     if (!d.timeline.beats.length) {
       d.timeline.beats = [
         { id: 'b1', pos: 0, label: '开始' },
@@ -498,6 +506,7 @@ window.Store = (function () {
     history.undo.length = 0;
     history.redo.length = 0;
     setProject(file);
+    resetSessionBaseline();
     emit('workspace', state.workspace);
   }
 
@@ -523,6 +532,7 @@ window.Store = (function () {
     state.playhead = null;
     state.selection = null;
     setProject(file);
+    if (session.projectId !== ap.id) resetSessionBaseline();
     emit('workspace', ws);
   }
 
@@ -1000,6 +1010,225 @@ window.Store = (function () {
     flushSave();
   }
 
+  /* ---------------- 本次编辑修改包（多人协作） ----------------
+     记录「会话起点」快照；导出时把起点 → 当前的全部改动生成补丁包；
+     对方导入后自动应用，并返回一份可读的总结（含冲突提示）。 */
+  const session = { baseline: null, startAt: null, projectId: null };
+
+  function resetSessionBaseline() {
+    const ap = activeProject();
+    if (!ap) return false;
+    session.baseline = JSON.parse(JSON.stringify(ap));
+    session.startAt = new Date().toISOString();
+    session.projectId = ap.id;
+    return true;
+  }
+
+  const sessionBaselineAt = () => session.startAt;
+
+  function diffCollection(oldList, newList) {
+    const oldMap = {}, newMap = {};
+    (oldList || []).forEach(x => { if (x && x.id) oldMap[x.id] = x; });
+    (newList || []).forEach(x => { if (x && x.id) newMap[x.id] = x; });
+    const added = [], removed = [], modified = [];
+    (newList || []).forEach(x => {
+      if (!x || !x.id) return;
+      const o = oldMap[x.id];
+      if (!o) added.push(x);
+      else if (JSON.stringify(x) !== JSON.stringify(o)) modified.push({ id: x.id, old: o, new: x });
+    });
+    (oldList || []).forEach(x => { if (x && x.id && !newMap[x.id]) removed.push(x); });
+    return { added, removed, modified };
+  }
+
+  const diffHas = d => !!(d && ((d.added && d.added.length) || (d.removed && d.removed.length) || (d.modified && d.modified.length)));
+
+  function cleanMeta(m) {
+    return { title: (m && m.title) || '', author: (m && m.author) || '' };
+  }
+
+  function diffFile(bf, f) {
+    const d = {
+      beats: diffCollection((bf.timeline || {}).beats, (f.timeline || {}).beats),
+      tracks: diffCollection(bf.tracks, f.tracks),
+      blocks: diffCollection(bf.blocks, f.blocks),
+      links: diffCollection(bf.links, f.links),
+      notes: diffCollection(bf.notes, f.notes),
+    };
+    const out = { id: f.id, name: f.name };
+    if (diffHas(d.beats)) out.beats = d.beats;
+    if (diffHas(d.tracks)) out.tracks = d.tracks;
+    if (diffHas(d.blocks)) out.blocks = d.blocks;
+    if (diffHas(d.links)) out.links = d.links;
+    if (diffHas(d.notes)) out.notes = d.notes;
+    if (((bf.document || {}).html || '') !== ((f.document || {}).html || '')) {
+      out.document = { old: (bf.document || {}).html || '', new: (f.document || {}).html || '' };
+    }
+    if (JSON.stringify(cleanMeta(bf.meta)) !== JSON.stringify(cleanMeta(f.meta))) {
+      out.meta = { old: cleanMeta(bf.meta), new: cleanMeta(f.meta) };
+    }
+    return out;
+  }
+
+  function computeSessionDiff() {
+    const ap = activeProject();
+    const bl = session.baseline;
+    if (!ap || !bl) return null;
+    const files = {};
+    const blFiles = {};
+    (bl.files || []).forEach(f => { blFiles[f.id] = f; });
+    (ap.files || []).forEach(f => {
+      const bf = blFiles[f.id];
+      if (!bf) {
+        files[f.id] = { id: f.id, name: f.name, addedFile: true, full: JSON.parse(JSON.stringify(f)) };
+        return;
+      }
+      const d = diffFile(bf, f);
+      if (['beats', 'tracks', 'blocks', 'links', 'notes', 'document', 'meta'].some(k => d[k])) files[f.id] = d;
+    });
+    (bl.files || []).forEach(bf => {
+      if (!(ap.files || []).some(x => x.id === bf.id)) files[bf.id] = { id: bf.id, name: bf.name, removed: true };
+    });
+    const lib = {
+      categories: diffCollection((bl.library || {}).categories, (ap.library || {}).categories),
+      entries: diffCollection((bl.library || {}).entries, (ap.library || {}).entries),
+    };
+    const outline = { nodes: diffCollection((bl.outline || {}).nodes, (ap.outline || {}).nodes) };
+    const pkg = {
+      type: 'change-package',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      baselineAt: session.startAt,
+      source: { projectName: ap.name || '' },
+      files,
+    };
+    if (diffHas(lib.categories) || diffHas(lib.entries)) pkg.library = lib;
+    if (diffHas(outline.nodes)) pkg.outline = outline;
+    return pkg;
+  }
+
+  function exportChangePackageJSON() {
+    const pkg = computeSessionDiff();
+    if (!pkg || !Object.keys(pkg.files).length && !pkg.library && !pkg.outline) return null;
+    return JSON.stringify(pkg, null, 2);
+  }
+
+  function diffName(kind, obj) {
+    if (!obj) return '';
+    if (kind === 'beats') return obj.label || '';
+    if (kind === 'tracks') return obj.name || '';
+    if (kind === 'blocks') return obj.title || U.stripHtml(obj.html).slice(0, 12) || '未命名';
+    if (kind === 'links') return obj.label || ('连线 ' + obj.id);
+    if (kind === 'notes') return U.stripHtml(obj.html).slice(0, 12) || '便签';
+    if (kind === 'categories') return obj.name || '';
+    if (kind === 'entries') return obj.name || '';
+    if (kind === 'nodes') return obj.title || '';
+    return obj.id || '';
+  }
+
+  function applyDiff(col, diff, label, report) {
+    if (!diff) return;
+    (diff.added || []).forEach(x => {
+      const ex = col.find(y => y.id === x.id);
+      if (ex) {
+        if (JSON.stringify(ex) !== JSON.stringify(x)) {
+          report.conflicts.push('「' + label + '」ID 冲突，已用导入内容覆盖：' + diffName(label, x));
+          col[col.indexOf(ex)] = JSON.parse(JSON.stringify(x));
+        } else {
+          report.skipped.push('「' + label + '」' + diffName(label, x) + '：目标已存在且相同，跳过');
+        }
+        return;
+      }
+      col.push(JSON.parse(JSON.stringify(x)));
+      report.applied.push('新增' + label + '「' + diffName(label, x) + '」');
+    });
+    (diff.removed || []).forEach(x => {
+      const i = col.findIndex(y => y.id === x.id);
+      if (i >= 0) { col.splice(i, 1); report.applied.push('删除' + label + '「' + diffName(label, x) + '」'); }
+      else report.skipped.push('删除' + label + '「' + diffName(label, x) + '」：目标中不存在，跳过');
+    });
+    (diff.modified || []).forEach(m => {
+      const i = col.findIndex(y => y.id === m.id);
+      if (i < 0) {
+        col.push(JSON.parse(JSON.stringify(m.new)));
+        report.applied.push('新增' + label + '「' + diffName(label, m.new) + '」（本机缺失，按新增应用）');
+        return;
+      }
+      if (JSON.stringify(col[i]) !== JSON.stringify(m.old)) {
+        report.conflicts.push('「' + label + '」本地内容与修改包基线不一致，已用导入内容覆盖：' + diffName(label, m.new));
+      } else {
+        report.applied.push('修改' + label + '「' + diffName(label, m.new) + '」');
+      }
+      col[i] = JSON.parse(JSON.stringify(m.new));
+    });
+  }
+
+  function applyChangePackage(pkg) {
+    if (!pkg || pkg.type !== 'change-package') throw new Error('不是有效的修改包文件');
+    const ap = activeProject();
+    if (!ap) throw new Error('当前没有可用的项目');
+    const report = { applied: [], conflicts: [], skipped: [] };
+    const fileKeys = { beats: '时间节点', tracks: '剧情线', blocks: '事件块', links: '连线', notes: '便签' };
+
+    Object.keys(pkg.files || {}).forEach(fid => {
+      const fd = pkg.files[fid];
+      if (!fd) return;
+      if (fd.removed) {
+        const i = ap.files.findIndex(x => x.id === fid);
+        if (i >= 0) { ap.files.splice(i, 1); report.applied.push('删除文件「' + (fd.name || fid) + '」'); }
+        else report.skipped.push('未找到文件「' + (fd.name || fid) + '」，跳过删除');
+        return;
+      }
+      if (fd.addedFile && fd.full) {
+        if (ap.files.some(x => x.id === fid)) {
+          report.conflicts.push('文件「' + fd.name + '」已存在，已按导入内容覆盖');
+          const i = ap.files.findIndex(x => x.id === fid);
+          ap.files[i] = JSON.parse(JSON.stringify(fd.full));
+        } else {
+          ap.files.push(JSON.parse(JSON.stringify(fd.full)));
+          report.applied.push('新增文件「' + fd.name + '」');
+        }
+        return;
+      }
+      let f = ap.files.find(x => x.id === fid);
+      if (!f) {
+        f = ap.files.find(x => x.name === fd.name);
+        if (!f) { report.skipped.push('未找到文件「' + (fd.name || fid) + '」，该文件的修改已跳过'); return; }
+        report.conflicts.push('文件「' + fd.name + '」本机 id 不同，已按文件名匹配后应用');
+      }
+      f.timeline = f.timeline || { beats: [], zoom: 1 };
+      f.document = f.document || {};
+      f.notes = f.notes || [];
+      Object.keys(fileKeys).forEach(k => {
+        const target = k === 'beats' ? f.timeline.beats : (f[k] || (f[k] = []));
+        applyDiff(target, fd[k], fileKeys[k], report);
+      });
+      if (fd.document) {
+        if ((f.document.html || '') !== fd.document.old) {
+          report.conflicts.push('文档「' + (fd.name || fid) + '」本地内容与修改包基线不一致，已用导入内容覆盖');
+        }
+        f.document.html = fd.document.new;
+        report.applied.push('更新文档「' + (fd.name || fid) + '」');
+      }
+      if (fd.meta) f.meta = Object.assign({}, f.meta || {}, fd.meta.new);
+    });
+
+    if (pkg.library) {
+      const lib = ap.library || (ap.library = { categories: [], entries: [] });
+      if (pkg.library.categories) applyDiff(lib.categories, pkg.library.categories, '资料库分类', report);
+      if (pkg.library.entries) applyDiff(lib.entries, pkg.library.entries, '资料库条目', report);
+    }
+    if (pkg.outline && pkg.outline.nodes) {
+      const ol = ap.outline || (ap.outline = { nodes: [] });
+      applyDiff(ol.nodes, pkg.outline.nodes, '大纲节点', report);
+    }
+    return report;
+  }
+
+  function applyChangePackageFromText(text) {
+    return applyChangePackage(JSON.parse(text));
+  }
+
   /* ---------------- 便捷查询 ---------------- */
   const beats = () => state.project.timeline.beats;
   const tracks = () => state.project.tracks;
@@ -1107,6 +1336,7 @@ window.Store = (function () {
   }
 
   // 由锚点重新推导所有块的 start/end（时间点变化后自动定位）
+  // 居中对齐：块的中点 = 时间点位置 + offset，时间点对齐块的中央而非前端
   function resyncBlocks() {
     const p = state.project;
     const beats = sortedBeats();
@@ -1114,8 +1344,9 @@ window.Store = (function () {
       const be = blockAnchor(b);
       if (!be) return;
       if (!U.isNum(b.duration) || b.duration <= 0) b.duration = Math.max(0.15, (b.end || 0) - (b.start || 0));
-      b.start = be.pos + (U.isNum(b.offset) ? b.offset : 0);
-      b.end = b.start + b.duration;
+      const center = be.pos + (U.isNum(b.offset) ? b.offset : 0);
+      b.start = center - b.duration / 2;
+      b.end = center + b.duration / 2;
     });
   }
 
@@ -1134,23 +1365,24 @@ window.Store = (function () {
     return true;
   }
 
-  // 设置块的绝对范围：更新锚点（就近）、offset 与 duration，保持 start/end 同步
+  // 设置块的绝对范围：更新锚点（按块的中点就近）、offset 与 duration
   function setBlockSpan(b, start, end) {
     const dur = Math.max(0.05, end - start);
+    const center = start + dur / 2;
     const beats = sortedBeats();
     let best = beats[0] || null, bestD = Infinity;
     beats.forEach(be => {
-      const d = Math.abs(be.pos - start);
+      const d = Math.abs(be.pos - center);
       if (d < bestD) { bestD = d; best = be; }
     });
     b.beatId = best ? best.id : b.beatId;
-    b.offset = best ? start - best.pos : 0;
+    b.offset = best ? center - best.pos : 0;
     b.duration = dur;
     b.start = start;
     b.end = start + dur;
   }
 
-  // 显式把块标注到某个时间点（offset 默认 0 → 块自动定位到该时间点）
+  // 显式把块标注到某个时间点（offset 默认 0 → 块中点自动定位到该时间点）
   function setBlockAnchor(b, beatId, offset) {
     const beats = sortedBeats();
     const be = beats.find(x => x.id === beatId) || beats[0];
@@ -1158,8 +1390,9 @@ window.Store = (function () {
     b.beatId = be.id;
     b.offset = U.isNum(offset) ? offset : 0;
     if (!U.isNum(b.duration) || b.duration <= 0) b.duration = Math.max(0.15, (b.end || 0) - (b.start || 0));
-    b.start = be.pos + b.offset;
-    b.end = b.start + b.duration;
+    const center = be.pos + b.offset;
+    b.start = center - b.duration / 2;
+    b.end = center + b.duration / 2;
   }
 
   /* ---------------- 全局检索（资料库 / 事件块 / 文档 / 便签） ---------------- */
@@ -1229,6 +1462,8 @@ window.Store = (function () {
     createOutlineNode, deleteOutlineNode, moveOutlineNode, setOutlineColor,
     mutateLib, mutateLibSilent,
     exportProjectJSON, searchProject,
+    resetSessionBaseline, sessionBaselineAt,
+    exportChangePackageJSON, applyChangePackage, applyChangePackageFromText,
     on, emit,
   };
 })();

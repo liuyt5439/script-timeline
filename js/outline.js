@@ -9,6 +9,7 @@ window.Outline = (function () {
   const $ = U.$;
   let view = 'tree';          // 'tree' | 'board'
   let sel = null;             // 选中的节点 id
+  let noteFocus = false;      // 渲染后自动聚焦注释编辑器
   const collapsed = new Set(); // 折叠的节点
   const sumOpen = new Set();   // 展开摘要编辑的节点
 
@@ -34,7 +35,8 @@ window.Outline = (function () {
     return '<span class="out-arrow">' + (hasKids(n) ? (collapsed.has(n.id) ? '▶' : '▼') : '·') + '</span>' +
       '<span class="out-dot" style="background:' + (color || '#888') + '"></span>' +
       '<span class="out-type">' + t.icon + ' ' + t.name + '</span>' +
-      '<span class="out-title">' + U.escapeHtml(n.title || '未命名') + '</span>';
+      '<span class="out-title">' + U.escapeHtml(n.title || '未命名') + '</span>' +
+      '<span class="out-note-badge" title="该小节有注释">🗒️</span>';
   }
 
   function hasKids(n) {
@@ -104,8 +106,11 @@ window.Outline = (function () {
     const row = document.createElement('div');
     row.className = 'out-row';
     row.draggable = true;
+    row.dataset.id = n.id;
     row.style.paddingLeft = (depthOf(n) * 20 + 6) + 'px';
     row.innerHTML = rowHtml(n, color);
+    const noteBadge = U.$('.out-note-badge', row);
+    if (noteBadge) noteBadge.classList.toggle('on', !!(n.note && U.stripHtml(n.note).trim()));
 
     const kids = Store.outlineChildren(n.id);
     const canChild = Store.outlineChildTypes(n.type);
@@ -126,6 +131,7 @@ window.Outline = (function () {
       if (e.target.closest('.out-arrow') || e.target.closest('.out-ops') || e.target.closest('.out-title')) return;
       sel = n.id;
       U.$$('#out-tree .out-node').forEach(x => x.classList.toggle('sel', x.dataset.id === n.id));
+      renderNotePanel();
     });
 
     // 操作按钮
@@ -142,6 +148,16 @@ window.Outline = (function () {
       });
       ops.appendChild(add);
     }
+    const noteBtn = document.createElement('button');
+    noteBtn.textContent = '🗒️';
+    noteBtn.title = '写注释 / 扩展内容';
+    noteBtn.addEventListener('click', e => {
+      e.stopPropagation();
+      sel = n.id;
+      noteFocus = true;
+      render();
+    });
+    ops.appendChild(noteBtn);
     const sumBtn = document.createElement('button');
     sumBtn.textContent = '📝';
     sumBtn.title = '编辑梗概';
@@ -307,6 +323,28 @@ window.Outline = (function () {
     if (ungrouped.length) box.appendChild(boardUngrouped(ungrouped));
   }
 
+  /* ---------------- 小节注释面板 ---------------- */
+  function renderNotePanel() {
+    const panel = $('#out-note');
+    if (!panel) return;
+    const n = sel ? Store.outlineNodeById(sel) : null;
+    if (!n) { panel.hidden = true; return; }
+    panel.hidden = false;
+    $('#on-title').textContent = '🗒️ 注释 · ' + (n.title || '未命名');
+    const body = $('#on-body');
+    if (body.innerHTML !== n.note) body.innerHTML = n.note || '<p></p>';
+    if (noteFocus) {
+      noteFocus = false;
+      body.focus();
+      const range = document.createRange();
+      range.selectNodeContents(body);
+      range.collapse(false);
+      const selObj = window.getSelection();
+      selObj.removeAllRanges();
+      selObj.addRange(range);
+    }
+  }
+
   function premiseBanner(p) {
     const banner = document.createElement('div');
     banner.className = 'out-premise';
@@ -423,8 +461,11 @@ window.Outline = (function () {
       '<div class="oc-head">' +
       '<span class="oc-type">' + typeName(n).icon + '</span>' +
       '<span class="oc-title">' + U.escapeHtml(n.title || '未命名') + '</span>' +
+      '<span class="out-note-badge" title="该小节有注释">🗒️</span>' +
       '</div>' +
       (n.summary ? '<div class="oc-sum">' + U.escapeHtml(n.summary) + '</div>' : '');
+    const cardBadge = U.$('.out-note-badge', card);
+    if (cardBadge) cardBadge.classList.toggle('on', !!(n.note && U.stripHtml(n.note).trim()));
 
     // 节拍子节点
     const beats = Store.outlineChildren(n.id);
@@ -464,6 +505,15 @@ window.Outline = (function () {
     sm.textContent = '📝'; sm.title = '编辑梗概';
     sm.addEventListener('click', e => { e.stopPropagation(); editSummary(n); });
     foot.appendChild(sm);
+    const nt = document.createElement('button');
+    nt.textContent = '🗒️'; nt.title = '写注释 / 扩展内容';
+    nt.addEventListener('click', e => {
+      e.stopPropagation();
+      sel = n.id;
+      noteFocus = true;
+      render();
+    });
+    foot.appendChild(nt);
     const up = document.createElement('button');
     up.textContent = '↑'; up.title = '上移';
     up.addEventListener('click', e => {
@@ -497,6 +547,7 @@ window.Outline = (function () {
     card.addEventListener('click', () => {
       sel = n.id;
       U.$$('#out-board .out-card').forEach(c => c.classList.toggle('sel', c.dataset.id === n.id));
+      renderNotePanel();
     });
     card.addEventListener('contextmenu', e => {
       e.preventDefault();
@@ -585,6 +636,7 @@ window.Outline = (function () {
     if (tree) tree.hidden = view !== 'tree';
     if (board) board.hidden = view !== 'board';
     if (view === 'tree') renderTree(); else renderBoard();
+    renderNotePanel();
   }
 
   /* ---------------- 初始化 ---------------- */
@@ -601,6 +653,32 @@ window.Outline = (function () {
     $('#out-view-tree').addEventListener('click', () => { view = 'tree'; render(); });
     $('#out-view-board').addEventListener('click', () => { view = 'board'; render(); });
     $('#out-toggle-project').addEventListener('click', () => Projects.togglePanel());
+
+    // 注释面板
+    Editor.buildToolbar($('#on-toolbar'));
+    $('#on-close').addEventListener('click', () => { $('#out-note').hidden = true; });
+    $('#on-clear').addEventListener('click', () => {
+      const n = sel ? Store.outlineNodeById(sel) : null;
+      if (n && confirm('清空「' + n.title + '」的注释？')) {
+        Store.mutateLib('清空注释', (lib, ol) => {
+          const t = ol.nodes.find(x => x.id === n.id);
+          if (t) t.note = '';
+        });
+      }
+    });
+    $('#on-body').addEventListener('input', U.debounce(() => {
+      const n = sel ? Store.outlineNodeById(sel) : null;
+      if (!n) return;
+      Store.mutateLibSilent((lib, ol) => {
+        const t = ol.nodes.find(x => x.id === n.id);
+        if (t) t.note = $('#on-body').innerHTML;
+      }, { skipRefresh: true });
+      // 实时更新节点上的 🗒️ 标记
+      const has = !!($('#on-body').innerHTML && U.stripHtml($('#on-body').innerHTML).trim());
+      U.$$('.out-row[data-id="' + n.id + '"] .out-note-badge, .out-card[data-id="' + n.id + '"] .out-note-badge').forEach(b => {
+        b.classList.toggle('on', has);
+      });
+    }, 300));
 
     Store.on('lib', data => {
       if (data && data.silent) return; // 打字类不重建
