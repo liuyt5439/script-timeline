@@ -269,6 +269,52 @@ $tests = @{
   }
 })();
 '@
+  '_smoke5.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  await sleep(400);
+  try {
+    const ws0 = Store.workspace();
+    if (ws0.projects.length !== 1) throw new Error('示例工作区项目数不对: ' + ws0.projects.length);
+    const ap0 = Store.activeProject();
+    if (ap0.files.length !== 2) throw new Error('示例文件数不对: ' + ap0.files.length);
+    if (document.querySelectorAll('#pp-project-list .pp-project').length !== 1) throw new Error('项目列表未渲染');
+    if (document.querySelectorAll('#pp-file-tree .pp-file').length !== 2) throw new Error('文件树未渲染: ' + document.querySelectorAll('#pp-file-tree .pp-file').length);
+    const p2 = Store.createProject('第二项目');
+    if (Store.workspace().projects.length !== 2) throw new Error('新建项目失败');
+    if (Store.activeProject().id !== p2.id) throw new Error('未自动切换到新项目');
+    if (document.querySelectorAll('#pp-project-list .pp-project').length !== 2) throw new Error('面板未刷新项目数');
+    const fd = Store.createFolder(Store.activeProject().id, '分镜');
+    const nf = Store.createFile(Store.activeProject().id, '第一场', fd.id);
+    if (Store.activeFile().id !== nf.id) throw new Error('新建文件未打开');
+    if (nf.folderId !== fd.id) throw new Error('文件未放入文件夹');
+    Store.setFileTags(nf.id, ['分镜A', '分镜B']);
+    const tags = Store.allFileTags();
+    if (!tags.some(t => t.name === '分镜A')) throw new Error('文件标签未生效');
+    Store.setActiveFile('f1', 'p1');
+    if (Store.activeFile().id !== 'f1') throw new Error('切换文件失败');
+    if (Store.state.project.blocks.length !== 8) throw new Error('切换后时间轴数据不对');
+    const oldJson = JSON.stringify({ version:1, meta:{title:'旧剧本'}, timeline:{beats:[{id:'b1',pos:0,label:'开始'},{id:'b2',pos:1,label:'结束'}],zoom:1}, tracks:[], blocks:[], links:[], document:{html:''}, notes:[] });
+    Store.importJSON(oldJson);
+    if (Store.workspace().projects.length !== 3) throw new Error('导入项目失败');
+    if (Store.activeFile().meta.title !== '旧剧本') throw new Error('导入后未打开新文件');
+    const wsJson = JSON.parse(Store.exportWorkspaceJSON());
+    if (!Array.isArray(wsJson.projects) || wsJson.projects.length !== 3) throw new Error('工作区导出无效');
+    document.querySelector('#pp-project-list .pp-project').dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(150);
+    if (Store.activeProject().id !== 'p1') throw new Error('面板点击切换项目失败');
+    if (document.getElementById('tag-summary')) {}  // 面板存在性
+    const res = document.createElement('div'); res.id='smoke-result5';
+    res.textContent = 'SMOKE5 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result5';
+    res.textContent = 'SMOKE5 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
 }
 
 foreach ($name in $tests.Keys) {

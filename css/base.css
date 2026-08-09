@@ -105,7 +105,8 @@ button.active { background: var(--accent-2); border-color: var(--accent); color:
 .panel-toolbar .zoom-label { min-width: 44px; text-align: center; color: var(--text-dim); font-size: 12px; font-family: var(--mono); }
 
 /* ---------------- 主区域 / 标签页 ---------------- */
-main { display: flex; flex-direction: column; height: calc(100% - 48px); }
+main#workbench { display: flex; height: calc(100% - 48px); min-height: 0; }
+#main-area { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .tab { display: none; flex: 1; min-height: 0; flex-direction: column; }
 .tab.active { display: flex; }
 

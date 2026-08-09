@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="../css/timeline.css"/>
 <link rel="stylesheet" href="../css/editor.css"/>
 <link rel="stylesheet" href="../css/notes.css"/>
+<link rel="stylesheet" href="../css/projects.css"/>
 </head>
 <body>
 
@@ -30,10 +31,41 @@
   </div>
 </header>
 
-<main>
+<main id="workbench">
+  <!-- ============ 项目面板 ============ -->
+  <aside id="project-panel" class="open">
+    <div class="pp-section">
+      <div class="pp-head">
+        <span class="pp-title">项目</span>
+        <div class="pp-actions">
+          <button id="pp-import-project" title="导入项目文件">⇪</button>
+          <button id="pp-new-project" title="新建项目">＋</button>
+        </div>
+      </div>
+      <div id="pp-project-list"></div>
+    </div>
+    <div class="pp-section">
+      <div class="pp-head">
+        <span class="pp-title">文件</span>
+        <div class="pp-actions">
+          <button id="pp-new-folder" title="新建文件夹">📁＋</button>
+          <button id="pp-new-file" title="新建文件">📄＋</button>
+        </div>
+      </div>
+      <div id="pp-file-tree"></div>
+    </div>
+    <div class="pp-section">
+      <div class="pp-head"><span class="pp-title">标签</span></div>
+      <div id="pp-tag-list"></div>
+    </div>
+  </aside>
+
+  <div id="main-area">
   <!-- ============ 时间轴 ============ -->
   <section id="tab-timeline" class="tab active">
     <div id="tl-toolbar" class="panel-toolbar">
+      <button id="tl-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
+      <span class="sep"></span>
       <span class="grp-label">时间</span>
       <button id="tl-add-beat" title="在两个节点之间插入新的时间节点并自动均分">＋ 节点</button>
       <button id="tl-even-beats" title="把所有时间节点重新均匀分布">均分</button>
@@ -85,6 +117,7 @@
       </div>
     </div>
     <div id="tl-statusbar">
+      <span id="status-project"></span>
       <span id="status-zoom"></span>
       <span id="status-playhead"></span>
       <span class="spacer"></span>
@@ -113,6 +146,7 @@
     </div>
     <div id="notes-board"></div>
   </section>
+  </div>
 </main>
 
 <!-- ============ 事件块编辑弹窗 ============ -->
@@ -163,6 +197,7 @@
 <script src="../js/tracks.js"></script>
 <script src="../js/flow.js"></script>
 <script src="../js/notes.js"></script>
+<script src="../js/projects.js"></script>
 <script src="../js/app.js"></script>
 <script>(async function(){
   const $ = s => document.querySelector(s);

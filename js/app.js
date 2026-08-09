@@ -15,6 +15,9 @@ window.App = (function () {
   /* ---------------- 状态栏 ---------------- */
   const Status = {
     update() {
+      const ap = Store.activeProject();
+      const file = Store.activeFile();
+      $('#status-project').textContent = (ap ? ap.name : '') + (file ? ' / ' + file.name : '');
       const pct = Math.round(Timeline.zoom() * 100) + '%';
       $('#status-zoom').textContent = '缩放 ' + pct;
       $('#tl-zoom-label').textContent = pct;
@@ -33,6 +36,12 @@ window.App = (function () {
   function updateUndoRedo() {
     $('#btn-undo').disabled = !Store.canUndo();
     $('#btn-redo').disabled = !Store.canRedo();
+  }
+
+  function updateTitle() {
+    const file = Store.activeFile();
+    const ap = Store.activeProject();
+    document.title = '剧本时间轴' + (ap ? ' · ' + ap.name : '') + (file ? ' / ' + file.name : '');
   }
 
   /* ---------------- 标签切换 ---------------- */
@@ -243,13 +252,20 @@ window.App = (function () {
   function exportMenu(x, y) {
     const d = new Date();
     const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
-    const title = (Store.state.project.meta.title || '剧本').replace(/[\\/:*?"<>|]/g, '_');
+    const file = Store.activeFile();
+    const title = ((file && file.name) || '剧本').replace(/[\\/:*?"<>|]/g, '_');
     U.showMenu(x, y, [
-      { label: '📦 导出项目（JSON，可再导入）', action: () => {
+      { label: '📦 导出当前文件（JSON，可再导入）', action: () => {
         Store.save();
-        U.download('剧本_' + stamp + '.json', Store.exportJSON(), 'application/json');
-        U.toast('项目已导出', 'ok');
+        U.download(title + '.json', Store.exportJSON(), 'application/json');
+        U.toast('当前文件已导出', 'ok');
       } },
+      { label: '🗂️ 导出整个工作区（JSON）', action: () => {
+        Store.save();
+        U.download('工作区_' + stamp + '.json', Store.exportWorkspaceJSON(), 'application/json');
+        U.toast('工作区已导出', 'ok');
+      } },
+      { sep: true },
       { label: '📄 导出文档（HTML）', action: () => {
         U.download(title + '_文档.html', Store.state.project.document.html, 'text/html;charset=utf-8');
       } },
@@ -259,25 +275,11 @@ window.App = (function () {
     ]);
   }
 
-  function importProject() {
-    const input = $('#file-input');
-    input.accept = '.json,application/json';
-    input.onchange = () => {
-      const f = input.files[0];
-      input.value = '';
-      if (!f) return;
-      U.readFileAsText(f).then(text => {
-        try {
-          Store.importJSON(text);
-          U.toast('项目导入成功', 'ok');
-          switchTab('timeline');
-          Timeline.refresh();
-        } catch (e) {
-          U.toast('导入失败：' + e.message, 'err');
-        }
-      });
-    };
-    input.click();
+  function importMenu(x, y) {
+    U.showMenu(x, y, [
+      { label: '📦 导入项目文件（作为新项目加入）', action: () => Projects.pickImport(false) },
+      { label: '🗂️ 导入工作区（替换全部项目）', action: () => Projects.pickImport(true) },
+    ]);
   }
 
   /* ---------------- 顺序浏览 ---------------- */
@@ -374,6 +376,11 @@ window.App = (function () {
       '<div class="help-panel">' +
       '<div class="help-head"><b>剧本时间轴 · 使用帮助</b><button class="help-close">×</button></div>' +
       '<div class="help-body">' +
+      '<div class="help-sec"><h4>🗂️ 项目面板（左侧）</h4><ul>' +
+      '<li>支持<b>多项目</b>管理：新建项目、导入项目，每个项目内可细分<b>文件夹 / 文件 / 标签</b></li>' +
+      '<li>双击项目 / 文件夹 / 文件可直接重命名；右键有更多操作（新建、删除、编辑标签…）</li>' +
+      '<li>「标签」区点击某个标签可按它筛选文件；导出菜单可分别导出当前文件或整个工作区</li>' +
+      '</ul></div>' +
       '<div class="help-sec"><h4>🎬 时间轴（像视频剪辑软件）</h4><ul>' +
       '<li><b>滚轮</b>：以鼠标为中心放大 / 缩小时间线，精细调整</li>' +
       '<li><b>拖动空白处</b>（或按住中键）：平移视图；侧边滚动条也可用</li>' +
@@ -424,7 +431,7 @@ window.App = (function () {
     $('#btn-export').addEventListener('click', e => {
       exportMenu(e.clientX, e.clientY);
     });
-    $('#btn-import').addEventListener('click', importProject);
+    $('#btn-import').addEventListener('click', e => importMenu(e.clientX, e.clientY));
     $('#btn-help').addEventListener('click', showHelp);
 
     $('#tl-add-track').addEventListener('click', () => Tracks.addTrack());
@@ -459,6 +466,7 @@ window.App = (function () {
     Timeline.init();
     Flow.init();
     Notes.init();
+    Projects.init();
     bindToolbar();
 
     Store.on('change', data => {
@@ -471,6 +479,17 @@ window.App = (function () {
       updateUndoRedo();
     });
     Store.on('saved', () => Status.saved());
+    Store.on('project', () => {
+      docLoaded = false;
+      closeModal();
+      loadDocumentIntoPage();
+      Timeline.refresh();
+      Notes.render();
+      updateTitle();
+      Status.update();
+      updateUndoRedo();
+    });
+    Store.on('workspace', () => Status.update());
     Store.on('selection', () => {
       const b = Store.selectedBlock();
       if (b && Store.state.focusTrack !== b.trackId && !Store.state.orderMode) {
@@ -491,6 +510,7 @@ window.App = (function () {
     Editor.buildToolbar($('#block-rt-toolbar'));
     loadDocumentIntoPage();
     Timeline.refresh();
+    updateTitle();
     Status.update();
     updateUndoRedo();
     U.toast('欢迎使用剧本时间轴！按 ? 或点击右上角帮助查看功能', 'ok', 3600);

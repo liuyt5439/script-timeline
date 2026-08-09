@@ -8,10 +8,12 @@
 'use strict';
 
 window.Store = (function () {
-  const LS_KEY = 'script-timeline-project-v1';
+  const LS_KEY = 'script-timeline-project-v1';   // 旧版单一项目（迁移用）
+  const WS_KEY = 'script-timeline-workspace-v2'; // 新版工作区（多项目/文件夹/文件/标签）
 
   const state = {
-    project: null,
+    workspace: null,       // 工作区：{ projects:[...], activeProjectId, activeFileId }
+    project: null,         // 当前打开的文件内容（兼容旧代码，始终等于工作区里的活动文件对象）
     selection: null,      // {type:'block'|'track'|'link'|'beat', id}
     playhead: null,       // 播放头位置（单位）
     focusTrack: null,     // 聚焦的轨道 id
@@ -144,7 +146,13 @@ window.Store = (function () {
   }
 
   function touch(opts) {
-    state.project.meta.updatedAt = new Date().toISOString();
+    const now = new Date().toISOString();
+    state.project.meta.updatedAt = now;
+    const ap = activeProject();
+    if (ap) {
+      ap.updatedAt = now;
+      if (state.workspace) state.workspace.meta.updatedAt = now;
+    }
     emit('change', opts || { label: 'mutate' });
     scheduleSave();
   }
@@ -182,10 +190,220 @@ window.Store = (function () {
     return state.project.blocks.find(b => b.id === s.id) || null;
   }
 
+  /* ---------------- 工作区：多项目 / 文件夹 / 文件 ---------------- */
+  const PROJECT_COLORS = ['#4f8cff', '#22c55e', '#ef4444', '#eab308', '#a855f7', '#06b6d4', '#f97316', '#ec4899'];
+
+  function emptyFile(name) {
+    const n = name || '新剧本';
+    return {
+      id: U.uid('f'), name: n, folderId: null, tags: [],
+      meta: { title: n, author: '', updatedAt: new Date().toISOString() },
+      timeline: {
+        beats: [
+          { id: U.uid('b'), pos: 0, label: '开始' },
+          { id: U.uid('b'), pos: 1, label: '结束' },
+        ],
+        zoom: 1,
+      },
+      tracks: [], blocks: [], links: [],
+      document: { html: '' },
+      notes: [],
+    };
+  }
+
+  function sampleWorkspace() {
+    const f1 = sampleProject();
+    f1.id = 'f1';
+    f1.name = '示例剧本：雨夜来信';
+    f1.folderId = null;
+    f1.tags = ['主剧本'];
+    const f2 = emptyFile('备选结局');
+    f2.folderId = 'fd1';
+    return {
+      version: 2,
+      meta: { updatedAt: new Date().toISOString() },
+      projects: [{
+        id: 'p1', name: '示例项目', color: '#4f8cff',
+        folders: [{ id: 'fd1', name: '旧稿', parent: null }],
+        files: [f1, f2],
+      }],
+      activeProjectId: 'p1',
+      activeFileId: 'f1',
+    };
+  }
+
+  function normalizeWorkspace(ws) {
+    const w = ws || sampleWorkspace();
+    w.meta = w.meta || {};
+    w.projects = Array.isArray(w.projects) ? w.projects : [];
+    if (!w.projects.length) {
+      w.projects.push({ id: 'p1', name: '我的项目', color: PROJECT_COLORS[0], folders: [], files: [emptyFile('新剧本')] });
+    }
+    w.projects.forEach(p => {
+      p.id = p.id || U.uid('p');
+      p.name = p.name || '未命名项目';
+      p.color = p.color || PROJECT_COLORS[0];
+      p.folders = Array.isArray(p.folders) ? p.folders : [];
+      p.files = Array.isArray(p.files) ? p.files : [];
+      p.files.forEach(f => {
+        f.id = f.id || U.uid('f');
+        f.name = f.name || '未命名文件';
+        f.folderId = f.folderId || null;
+        f.tags = Array.isArray(f.tags) ? f.tags : [];
+      });
+      if (!p.files.length) p.files.push(emptyFile('新剧本'));
+    });
+    if (!w.activeProjectId || !w.projects.some(x => x.id === w.activeProjectId)) w.activeProjectId = w.projects[0].id;
+    const ap = w.projects.find(x => x.id === w.activeProjectId);
+    if (!w.activeFileId || !ap.files.some(x => x.id === w.activeFileId)) w.activeFileId = ap.files[0].id;
+    return w;
+  }
+
+  // 设置整个工作区，并把当前活动文件挂到 state.project（与旧代码共用）
+  function setWorkspace(ws) {
+    state.workspace = normalizeWorkspace(ws);
+    const ap = state.workspace.projects.find(x => x.id === state.workspace.activeProjectId) || state.workspace.projects[0];
+    const file = ap.files.find(x => x.id === state.workspace.activeFileId) || ap.files[0];
+    state.workspace.activeProjectId = ap.id;
+    state.workspace.activeFileId = file.id;
+    history.undo.length = 0;
+    history.redo.length = 0;
+    setProject(file);
+    emit('workspace', state.workspace);
+  }
+
+  function activeProject() {
+    if (!state.workspace) return null;
+    return state.workspace.projects.find(x => x.id === state.workspace.activeProjectId) || state.workspace.projects[0] || null;
+  }
+
+  const activeFile = () => state.project;
+
+  // 切换到某个文件（state.project 将指向该文件对象）
+  function setActiveFile(fileId, projectId) {
+    const ws = state.workspace;
+    let ap = projectId ? ws.projects.find(x => x.id === projectId) : activeProject();
+    if (!ap) ap = ws.projects[0];
+    let file = ap.files.find(f => f.id === fileId) || ap.files[0];
+    ws.activeProjectId = ap.id;
+    ws.activeFileId = file.id;
+    history.undo.length = 0;
+    history.redo.length = 0;
+    state.trackTag = null;
+    state.focusTrack = null;
+    state.playhead = null;
+    state.selection = null;
+    setProject(file);
+    emit('workspace', ws);
+  }
+
+  const wsTouch = () => { scheduleSave(); emit('workspace', state.workspace); };
+
+  function createProject(name) {
+    const p = {
+      id: U.uid('p'),
+      name: name || '新项目',
+      color: PROJECT_COLORS[state.workspace.projects.length % PROJECT_COLORS.length],
+      folders: [],
+      files: [emptyFile('新剧本')],
+    };
+    state.workspace.projects.push(p);
+    setActiveFile(p.files[0].id, p.id);
+    wsTouch();
+    return p;
+  }
+
+  function renameProject(id, name) {
+    const p = state.workspace.projects.find(x => x.id === id);
+    if (p && name && name.trim()) { p.name = name.trim(); wsTouch(); }
+  }
+
+  function deleteProject(id) {
+    const ws = state.workspace;
+    const i = ws.projects.findIndex(x => x.id === id);
+    if (i < 0 || ws.projects.length <= 1) return;
+    ws.projects.splice(i, 1);
+    if (ws.activeProjectId === id) {
+      setActiveFile(ws.projects[0].files[0].id, ws.projects[0].id);
+    }
+    wsTouch();
+  }
+
+  function createFolder(projectId, name, parent) {
+    const p = projectId ? state.workspace.projects.find(x => x.id === projectId) : activeProject();
+    if (!p) return null;
+    const fd = { id: U.uid('fd'), name: name || '新文件夹', parent: parent || null };
+    p.folders.push(fd);
+    wsTouch();
+    return fd;
+  }
+
+  function renameFolder(projectId, folderId, name) {
+    const p = state.workspace.projects.find(x => x.id === projectId);
+    const fd = p && p.folders.find(f => f.id === folderId);
+    if (fd && name && name.trim()) { fd.name = name.trim(); wsTouch(); }
+  }
+
+  function deleteFolder(projectId, folderId) {
+    const p = state.workspace.projects.find(x => x.id === projectId);
+    if (!p) return;
+    p.folders = p.folders.filter(f => f.id !== folderId);
+    p.files.forEach(f => { if (f.folderId === folderId) f.folderId = null; });
+    wsTouch();
+  }
+
+  function createFile(projectId, name, folderId) {
+    const p = state.workspace.projects.find(x => x.id === projectId);
+    if (!p) return null;
+    const f = emptyFile(name);
+    f.folderId = folderId || null;
+    p.files.push(f);
+    setActiveFile(f.id, p.id);
+    wsTouch();
+    return f;
+  }
+
+  function renameFile(fileId, name) {
+    const f = state.workspace.projects.flatMap(p => p.files).find(x => x.id === fileId);
+    if (f && name && name.trim()) { f.name = name.trim(); wsTouch(); }
+  }
+
+  function deleteFile(fileId) {
+    const ws = state.workspace;
+    const ap = activeProject();
+    const i = ap.files.findIndex(f => f.id === fileId);
+    if (i < 0) return;
+    ap.files.splice(i, 1);
+    if (ws.activeFileId === fileId) {
+      if (!ap.files.length) ap.files.push(emptyFile('新剧本'));
+      setActiveFile(ap.files[0].id, ap.id);
+    }
+    wsTouch();
+  }
+
+  function setFileTags(fileId, tags) {
+    const f = state.workspace.projects.flatMap(p => p.files).find(x => x.id === fileId);
+    if (f) { f.tags = Array.isArray(tags) ? tags.map(t => t.trim()).filter(Boolean) : []; wsTouch(); }
+  }
+
+  // 当前项目内所有“文件级标签”及其计数（用于项目面板）
+  function allFileTags() {
+    const ap = activeProject();
+    if (!ap) return [];
+    const map = {};
+    ap.files.forEach(f => (f.tags || []).forEach(t => {
+      const k = t.trim();
+      if (k) map[k] = (map[k] || 0) + 1;
+    }));
+    return Object.keys(map)
+      .sort((a, b) => map[b] - map[a] || a.localeCompare(b, 'zh'))
+      .map(name => ({ name, count: map[name] }));
+  }
+
   /* ---------------- 保存 / 加载 ---------------- */
   const scheduleSave = U.debounce(() => {
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify(state.project));
+      localStorage.setItem(WS_KEY, JSON.stringify(state.workspace));
       emit('saved');
     } catch (e) {
       console.error('保存失败', e);
@@ -195,7 +413,7 @@ window.Store = (function () {
 
   const flushSave = () => {
     try {
-      localStorage.setItem(LS_KEY, JSON.stringify(state.project));
+      localStorage.setItem(WS_KEY, JSON.stringify(state.workspace));
       emit('saved');
       return true;
     } catch (e) {
@@ -205,30 +423,90 @@ window.Store = (function () {
   };
 
   function load() {
-    let p = null;
+    let ws = null;
     try {
-      const raw = localStorage.getItem(LS_KEY);
-      if (raw) p = JSON.parse(raw);
-    } catch (e) { console.warn('读取本地存档失败，使用示例项目', e); }
+      const raw = localStorage.getItem(WS_KEY);
+      if (raw) ws = JSON.parse(raw);
+    } catch (e) { console.warn('读取工作区失败，使用示例项目', e); }
+
+    // 迁移旧版单一项目（v1）
+    if (!ws) {
+      try {
+        const raw = localStorage.getItem(LS_KEY);
+        if (raw) {
+          const old = JSON.parse(raw);
+          if (old && Array.isArray(old.tracks) && Array.isArray(old.blocks)) {
+            const f = emptyFile((old.meta && old.meta.title) || '剧本');
+            Object.assign(f, normalize(old));
+            ws = {
+              version: 2,
+              meta: { updatedAt: new Date().toISOString() },
+              projects: [{
+                id: 'p1',
+                name: (old.meta && old.meta.title) || '我的项目',
+                color: PROJECT_COLORS[0],
+                folders: [],
+                files: [f],
+              }],
+              activeProjectId: 'p1',
+              activeFileId: f.id,
+            };
+          }
+        }
+      } catch (e) { console.warn('旧版数据迁移失败', e); }
+    }
+
     state.trackTag = null;
     state.focusTrack = null;
     state.layout = 'h';
-    setProject(p || sampleProject());
+    setWorkspace(ws || sampleWorkspace());
   }
 
+  // 导出当前文件（兼容旧格式，可再导入）
   function exportJSON() {
-    return JSON.stringify(state.project, null, 2);
+    const f = activeFile();
+    const obj = {
+      version: 1,
+      meta: f.meta,
+      timeline: f.timeline,
+      tracks: f.tracks,
+      blocks: f.blocks,
+      links: f.links,
+      document: f.document,
+      notes: f.notes,
+    };
+    return JSON.stringify(obj, null, 2);
   }
 
+  // 导出整个工作区（多项目 + 全部内容）
+  function exportWorkspaceJSON() {
+    return JSON.stringify(state.workspace, null, 2);
+  }
+
+  // 导入项目文件：作为新项目加入工作区
   function importJSON(text) {
     const p = JSON.parse(text);
     if (!p || !Array.isArray(p.tracks) || !Array.isArray(p.blocks)) {
       throw new Error('不是有效的项目文件');
     }
-    state.trackTag = null;
-    mutate('导入项目', () => {
-      Object.assign(state.project, normalize(p));
-    });
+    const name = (p.meta && p.meta.title) || '导入的项目';
+    const f = emptyFile(name);
+    Object.assign(f, normalize(p));
+    const proj = { id: U.uid('p'), name: name, color: PROJECT_COLORS[state.workspace.projects.length % PROJECT_COLORS.length], folders: [], files: [f] };
+    state.workspace.projects.push(proj);
+    setActiveFile(f.id, proj.id);
+    flushSave();
+    return proj;
+  }
+
+  // 导入整个工作区（替换）
+  function importWorkspaceJSON(text) {
+    const ws = JSON.parse(text);
+    if (!ws || !Array.isArray(ws.projects)) {
+      throw new Error('不是有效的工作区文件');
+    }
+    setWorkspace(ws);
+    flushSave();
   }
 
   /* ---------------- 便捷查询 ---------------- */
@@ -321,6 +599,12 @@ window.Store = (function () {
     undo, redo, canUndo, canRedo,
     select, selectedBlock,
     save: flushSave, exportJSON, importJSON,
+    exportWorkspaceJSON, importWorkspaceJSON,
+    workspace: () => state.workspace,
+    activeProject, activeFile, setActiveFile, setWorkspace,
+    createProject, renameProject, deleteProject,
+    createFolder, renameFolder, deleteFolder,
+    createFile, renameFile, deleteFile, setFileTags, allFileTags,
     beats, tracks, blocks, links,
     trackOf, blockById, beatById, linkById,
     lastBeatPos, maxBlockEnd, timelineExtent, sortedBlocks,
