@@ -78,8 +78,25 @@ test('起点锚点同样沿边滑动到第一个折点方向', () => {
 });
 
 test('无折点时仍走自动路由', () => {
-  const pts = T.routeBetween([220, 130], [400, 240], 'left', []);
+  const pts = T.routeBetween([220, 130], [400, 240], 'right', 'left', []);
   if (!Array.isArray(pts) || pts.length < 2) throw new Error('自动路由失败 ' + JSON.stringify(pts));
+});
+
+test('自动路由绕过中间事件块', () => {
+  // 起点在 (220,130)，终点在 (400,240)，中间放一个横跨直线的大块
+  const obstacle = { x: 250, y: 100, w: 80, h: 220 };
+  const pts = T.routeBetween([220, 130], [400, 240], 'right', 'left', [obstacle]);
+  if (!Array.isArray(pts) || pts.length < 2) throw new Error('路由失败');
+  // 逐段检查不能穿过障碍（允许贴在边界外）
+  const hit = (a, b) => {
+    const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]);
+    const y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+    return x1 > obstacle.x && x0 < obstacle.x + obstacle.w && y1 > obstacle.y && y0 < obstacle.y + obstacle.h;
+  };
+  for (let i = 1; i < pts.length; i++) {
+    // 只检查不与障碍共线重叠的中段；允许起点/终点贴边
+    if (hit(pts[i - 1], pts[i])) throw new Error('穿过障碍：' + JSON.stringify(pts));
+  }
 });
 
 if (failed) { console.error(failed + ' 个测试失败'); process.exit(1); }

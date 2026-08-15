@@ -16,8 +16,9 @@ window.Flow = (function () {
   let mousePoint = null;      // 连线模式下鼠标位置（画布坐标）
   let waypoints = [];         // 用户点击空白添加的折点
   let linkFromSide = 'right'; // 起点挂钩方向
+  let routeCache = {};        // 自动路由缓存（布局重算时清空）
 
-  const setPositions = m => { posMap = m; };
+  const setPositions = m => { posMap = m; routeCache = {}; };
 
   /* ---------------- 箭头标记（按颜色懒生成） ---------------- */
   function ensureMarker(svg, color) {
@@ -116,19 +117,164 @@ window.Flow = (function () {
     return y;
   }
 
-  // 自动选路：起点挂钩 → 终点挂钩，最后一段垂直于终点方向，绕开事件块
-  function routeBetween(A, B, toSide, obstacles) {
-    const ax = A[0], ay = A[1], bx = B[0], by = B[1];
+  // 自动选路：网格 A*（借鉴流程图软件的正交布线做法）。
+  // 起点/终点先沿所选边向外退一个 clearance，再在 4 邻接网格上找
+  // 不穿过任何事件块（含避让间距）的最短正交路径；节点移动后重新渲染即重新找路。
+  function inflateRect(o, m) {
+    return { x: o.x - m, y: o.y - m, w: o.w + m * 2, h: o.h + m * 2 };
+  }
+
+  function cellRectBlocked(rects, cx, cy, cell) {
+    const px = cx + cell / 2, py = cy + cell / 2;
+    return rects.some(r => px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.h);
+  }
+
+  function nearestFreeCell(col, row, cols, rows, blocked, maxR) {
+    if (!blocked[row * cols + col]) return [col, row];
+    for (let r = 1; r <= (maxR || 10); r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const nx = col + dx, ny = row + dy;
+          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
+          if (!blocked[ny * cols + nx]) return [nx, ny];
+        }
+      }
+    }
+    return null;
+  }
+
+  function simplifyOrth(pts) {
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      if (i > 0 && i < pts.length - 1) {
+        const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+        if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue;
+      }
+      out.push(pts[i]);
+    }
+    return out;
+  }
+
+  function gridRoute(S, T, obstacles, cell) {
+    const rects = (obstacles || []).filter(o => o && o.w > 0 && o.h > 0).map(o => inflateRect(o, 14));
+    const xs = [S[0], T[0]], ys = [S[1], T[1]];
+    rects.forEach(r => { xs.push(r.x, r.x + r.w); ys.push(r.y, r.y + r.h); });
+    const pad = cell * 3;
+    const minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad;
+    const minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
+    const cols = Math.max(3, Math.ceil((maxX - minX) / cell));
+    const rows = Math.max(3, Math.ceil((maxY - minY) / cell));
+    const blocked = new Uint8Array(cols * rows);
+    for (let r = 0; r < rows; r++) {
+      const cy = minY + r * cell;
+      for (let c = 0; c < cols; c++) {
+        const cx = minX + c * cell;
+        if (cellRectBlocked(rects, cx, cy, cell)) blocked[r * cols + c] = 1;
+      }
+    }
+    const start = nearestFreeCell(Math.round((S[0] - minX) / cell - 0.5), Math.round((S[1] - minY) / cell - 0.5), cols, rows, blocked, 12);
+    const end = nearestFreeCell(Math.round((T[0] - minX) / cell - 0.5), Math.round((T[1] - minY) / cell - 0.5), cols, rows, blocked, 12);
+    if (!start || !end) return null;
+
+    const n = cols * rows;
+    const g = new Float64Array(n).fill(Infinity);
+    const f = new Float64Array(n).fill(Infinity);
+    const came = new Int32Array(n).fill(-1);
+    const dirTo = new Int8Array(n).fill(-1);
+    const closed = new Uint8Array(n);
+    const idx = (c, r) => r * cols + c;
+    const heap = [];
+    const push = (i) => {
+      heap.push(i);
+      let k = heap.length - 1;
+      while (k > 0) {
+        const p = (k - 1) >> 1;
+        if (f[heap[k]] < f[heap[p]]) { const t = heap[k]; heap[k] = heap[p]; heap[p] = t; k = p; } else break;
+      }
+    };
+    const pop = () => {
+      const top = heap[0], last = heap.pop();
+      if (heap.length) {
+        heap[0] = last;
+        let k = 0;
+        while (true) {
+          let m = k, l = k * 2 + 1, r = k * 2 + 2;
+          if (l < heap.length && f[heap[l]] < f[heap[m]]) m = l;
+          if (r < heap.length && f[heap[r]] < f[heap[m]]) m = r;
+          if (m === k) break;
+          const t = heap[k]; heap[k] = heap[m]; heap[m] = t; k = m;
+        }
+      }
+      return top;
+    };
+
+    const si = idx(start[0], start[1]), ei = idx(end[0], end[1]);
+    g[si] = 0;
+    f[si] = Math.abs(start[0] - end[0]) + Math.abs(start[1] - end[1]);
+    push(si);
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    while (heap.length) {
+      const cur = pop();
+      if (cur === ei) break;
+      if (closed[cur]) continue;
+      closed[cur] = 1;
+      const cc = cur % cols, cr = (cur / cols) | 0;
+      for (let d = 0; d < 4; d++) {
+        const nc = cc + dirs[d][0], nr = cr + dirs[d][1];
+        if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
+        const ni = nr * cols + nc;
+        if (blocked[ni] || closed[ni]) continue;
+        const turn = dirTo[cur] >= 0 && dirTo[cur] !== d ? 0.45 : 0;
+        const ng = g[cur] + 1 + turn;
+        if (ng < g[ni]) {
+          g[ni] = ng;
+          f[ni] = ng + Math.abs(nc - end[0]) + Math.abs(nr - end[1]);
+          came[ni] = cur;
+          dirTo[ni] = d;
+          push(ni);
+        }
+      }
+    }
+    if (!isFinite(g[ei])) return null;
+    const cells = [];
+    let cur = ei;
+    while (cur !== -1 && cur !== si) { cells.push([cur % cols, (cur / cols) | 0]); cur = came[cur]; }
+    cells.push([si % cols, (si / cols) | 0]);
+    cells.reverse();
+    const pts = cells.map(([c, r]) => [minX + (c + 0.5) * cell, minY + (r + 0.5) * cell]);
+    return simplifyOrth(pts);
+  }
+
+  function stepOut(P, side, d) {
+    if (side === 'left') return [P[0] - d, P[1]];
+    if (side === 'right') return [P[0] + d, P[1]];
+    if (side === 'top') return [P[0], P[1] - d];
+    return [P[0], P[1] + d];
+  }
+
+  // 旧式 L 型路径：A* 无解（如网格边界异常）时的兜底
+  function fallbackRoute(A, B, toSide, obstacles) {
     const isH = toSide === 'left' || toSide === 'right';
     const dir = (toSide === 'left' || toSide === 'top') ? -1 : 1;
     if (isH) {
-      if (Math.abs(ay - by) < 0.5 && !segCrosses(A, B, obstacles)) return [A, B];
-      const cx = pushChannelX(bx + dir * 40, Math.min(ay, by), Math.max(ay, by), obstacles, dir);
-      return dedupe([[ax, ay], [cx, ay], [cx, by], [bx, by]]);
+      if (Math.abs(A[1] - B[1]) < 0.5 && !segCrosses(A, B, obstacles)) return [A, B];
+      const cx = pushChannelX(B[0] + dir * 40, Math.min(A[1], B[1]), Math.max(A[1], B[1]), obstacles, dir);
+      return dedupe([[A[0], A[1]], [cx, A[1]], [cx, B[1]], [B[0], B[1]]]);
     }
-    if (Math.abs(ax - bx) < 0.5 && !segCrosses(A, B, obstacles)) return [A, B];
-    const cy = pushChannelY(by + dir * 40, Math.min(ax, bx), Math.max(ax, bx), obstacles, dir);
-    return dedupe([[ax, ay], [ax, cy], [bx, cy], [bx, by]]);
+    if (Math.abs(A[0] - B[0]) < 0.5 && !segCrosses(A, B, obstacles)) return [A, B];
+    const cy = pushChannelY(B[1] + dir * 40, Math.min(A[0], B[0]), Math.max(A[0], B[0]), obstacles, dir);
+    return dedupe([[A[0], A[1]], [A[0], cy], [B[0], cy], [B[0], B[1]]]);
+  }
+
+  // 自动选路入口：起点/终点先沿所选边退到块外，网格找路，最后垂直进入终点边
+  function routeBetween(A, B, fromSide, toSide, obstacles) {
+    const S = stepOut(A, fromSide, 16);
+    const T = stepOut(B, toSide, 16);
+    const cell = U.clamp(Math.max(Math.abs(T[0] - S[0]), Math.abs(T[1] - S[1]), 240) / 40, 12, 22);
+    const mid = gridRoute(S, T, obstacles, Math.round(cell));
+    if (!mid) return fallbackRoute(A, B, toSide, obstacles);
+    return dedupe([[A[0], A[1]], ...mid, [B[0], B[1]]]);
   }
 
   // 自定义轨迹：起点浮动锚点 → 用户折点 → 终点浮动锚点
@@ -205,12 +351,16 @@ window.Flow = (function () {
       const fromSide = l.fromSide || 'right';
       const toSide = l.toSide || 'left';
       const obstacles = [];
-      Object.keys(posMap).forEach(id => { if (id !== l.from) obstacles.push(posMap[id]); });
+      Object.keys(posMap).forEach(id => { if (id !== l.from && id !== l.to) obstacles.push(posMap[id]); });
       let pts;
       if (l.path && l.path.length) {
         pts = customPoints(pa, pb, l);
       } else {
-        pts = routeBetween(anchorOf(pa, fromSide), anchorOf(pb, toSide), toSide, obstacles);
+        const ck = l.id + '|' + fromSide + '|' + toSide;
+        if (!routeCache[ck]) {
+          routeCache[ck] = routeBetween(anchorOf(pa, fromSide), anchorOf(pb, toSide), fromSide, toSide, obstacles);
+        }
+        pts = routeCache[ck];
       }
       const d = pathOf(pts);
       const color = l.color || DEF_COLOR;

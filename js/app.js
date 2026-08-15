@@ -619,7 +619,7 @@ window.App = (function () {
       '<li><b>双击事件块</b>：编辑标题、类型、颜色、时间与详细内容（富文本）</li>' +
       '<li><b>事件块标注到时间点</b>：每个事件块都归属一个具体时间点（编辑弹窗里可改「标注时间点」），<b>时间点对齐块的中央</b>，位置由时间点自动定位，不会越拖越乱</li>' +
       '<li><b>🔗 联动</b>（默认开启）：拖动事件块或时间点＝<b>整体移动</b>——它标注的时间点带着同时间点的所有事件一起走，<b>时间点永远不会互相跨越</b>；<b>按住 Shift 拖动</b>＝只移动选中的对象（改动具体内容时用）；<b>方向键</b>＝独立微调；<b>L</b>＝切换联动 / 独立</li>' +
-      '<li>重叠的事件块会自动分道堆叠；排太紧时<b>上下拖动事件块可手动换行</b>（右键「恢复自动排道」可还原）</li>' +
+      '<li>重叠的事件块会自动分道堆叠；<b>上下拖动</b>可拉远单个事件块；按住 <b>Ctrl 点选多个</b>后上下拖动，会从被拖块开始按比例等距拉开，其他块不受影响</li>' +
       '<li>右键事件块：复制 / 删除 / 连线</li>' +
       '<li><b>连线</b>：每个事件块四边正中都有「挂钩」。选中源块 → 点「连线」→ 选<b>起点方向</b> → 点目标块 → 选<b>终点方向</b>，连线的起点终点严格按你选的方向（自动绕开事件块）；中途<b>点击空白可加折点</b>自定义轨迹，你的轨迹不会被自动改写</li>' +
       '<li><b>连线标注</b>：<b>双击标注</b>可改内容，<b>拖动标注</b>可移动位置；右键连线还可设颜色、改起点/终点方向、重置标注位置、恢复自动轨迹</li>' +
@@ -770,15 +770,11 @@ window.App = (function () {
     });
     Store.on('workspace', () => Status.update());
     Store.on('selection', () => {
-      const b = Store.selectedBlock();
-      if (b && Store.state.focusTrack !== b.trackId && !Store.state.orderMode) {
-        // 选中块时不自动聚焦，仅更新高亮
-      }
       U.$$('.block.selected').forEach(el => el.classList.remove('selected'));
-      if (b) {
-        const el = U.$('.block[data-id="' + b.id + '"]');
+      Store.selectedBlockIds().forEach(id => {
+        const el = U.$('.block[data-id="' + id + '"]');
         if (el) el.classList.add('selected');
-      }
+      });
     });
     Store.on('edit-block', (id, opts) => openBlockEditor(id, opts));
     Store.on('timeline-refreshed', () => Flow.render());

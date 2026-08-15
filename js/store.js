@@ -15,6 +15,7 @@ window.Store = (function () {
     workspace: null,       // 工作区：{ projects:[...], activeProjectId, activeFileId }
     project: null,         // 当前打开的文件内容（兼容旧代码，始终等于工作区里的活动文件对象）
     selection: null,      // {type:'block'|'track'|'link'|'beat', id}
+    blockSet: new Set(),  // 多选的事件块 id（Ctrl/Shift 点击加入）
     playhead: null,       // 播放头位置（单位）
     focusTrack: null,     // 聚焦的轨道 id
     linkFrom: null,       // 连线模式的起点块 id
@@ -338,10 +339,41 @@ window.Store = (function () {
   const canUndo = () => history.undo.length > 0;
   const canRedo = () => history.redo.length > 0;
 
-  /* ---------------- 选择 ---------------- */
-  function select(sel) {
+  /* ---------------- 选择（支持 Ctrl/Shift 多选事件块） ---------------- */
+  function select(sel, opts) {
     state.selection = sel;
+    if (sel && sel.type === 'block') {
+      if (opts && opts.additive) {
+        // Ctrl/Shift 点击：切换该块是否加入多选集合
+        if (state.blockSet.has(sel.id)) state.blockSet.delete(sel.id);
+        else state.blockSet.add(sel.id);
+      } else if (opts && opts.keepSet) {
+        state.blockSet.add(sel.id);
+      } else {
+        state.blockSet.clear();
+        state.blockSet.add(sel.id);
+      }
+    } else {
+      // 选中轨道/连线/节点或取消选择时，退出事件块多选
+      if (!sel || sel.type !== 'block') state.blockSet.clear();
+    }
     emit('selection', sel);
+  }
+
+  function isBlockSelected(id) {
+    return state.blockSet.has(id) || !!(state.selection && state.selection.type === 'block' && state.selection.id === id);
+  }
+
+  function selectedBlockIds() {
+    const ids = Array.from(state.blockSet);
+    if (state.selection && state.selection.type === 'block') ids.push(state.selection.id);
+    return Array.from(new Set(ids));
+  }
+
+  function selectedBlocks() {
+    const p = state.project;
+    if (!p) return [];
+    return selectedBlockIds().map(id => p.blocks.find(b => b.id === id)).filter(Boolean);
   }
 
   function selectedBlock() {
@@ -1509,7 +1541,7 @@ window.Store = (function () {
     state, TYPES, NOTE_COLORS, typeById,
     init, load, mutate, mutateSilent, touch,
     undo, redo, canUndo, canRedo,
-    select, selectedBlock,
+    select, selectedBlock, isBlockSelected, selectedBlockIds, selectedBlocks,
     save: flushSave, exportJSON, importJSON,
     exportWorkspaceJSON, importWorkspaceJSON,
     workspace: () => state.workspace,
