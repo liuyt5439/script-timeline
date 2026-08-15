@@ -23,6 +23,7 @@ window.Store = (function () {
     trackTag: null,       // 标签追踪：只显示含该标签的事件块
     layout: 'h',          // 时间轴方向：h 横向 / v 纵向
     linkedMode: true,     // 联动模式：拖动事件块时带动最近的时间节点（时间轴跟着拉伸）
+    multiSelectMode: false, // 多选开关：开启后普通点击即加入/移出事件块多选
   };
 
   const history = { undo: [], redo: [], max: 120 };
@@ -344,9 +345,17 @@ window.Store = (function () {
     state.selection = sel;
     if (sel && sel.type === 'block') {
       if (opts && opts.additive) {
-        // Ctrl/Shift 点击：切换该块是否加入多选集合
-        if (state.blockSet.has(sel.id)) state.blockSet.delete(sel.id);
-        else state.blockSet.add(sel.id);
+        // Ctrl/Shift 点击或「多选」开关开启：切换该块是否加入多选集合
+        if (state.blockSet.has(sel.id)) {
+          state.blockSet.delete(sel.id);
+          const remaining = Array.from(state.blockSet);
+          state.selection = remaining.length
+            ? { type: 'block', id: remaining[remaining.length - 1] }
+            : null;
+        } else {
+          state.blockSet.add(sel.id);
+          state.selection = sel;
+        }
       } else if (opts && opts.keepSet) {
         state.blockSet.add(sel.id);
       } else {
@@ -1399,6 +1408,17 @@ window.Store = (function () {
     emit('change', {});
   }
 
+  function setMultiSelectMode(v) {
+    state.multiSelectMode = !!v;
+    if (!state.multiSelectMode && state.blockSet.size > 1) {
+      // 关闭多选开关时只保留当前主选中块
+      const keep = state.selection && state.selection.type === 'block' ? state.selection.id : null;
+      state.blockSet.clear();
+      if (keep) state.blockSet.add(keep);
+    }
+    emit('change', {});
+  }
+
   /* ---------------- 事件块锚定时间点 ----------------
      每个事件块都「标注」到具体的时间节点（beatId）：
      - 块的 start = 锚点节点.pos + offset（offset 是相对该时间点的偏移，默认 0）；
@@ -1554,7 +1574,7 @@ window.Store = (function () {
     lastBeatPos, maxBlockEnd, timelineExtent, sortedBlocks,
     blockColor,
     blockHasTag, allTags, filteredBlocks, setTrackTag,
-    setLayout, setLinkedMode,
+    setLayout, setLinkedMode, setMultiSelectMode,
     blockAnchor, resyncBlocks, moveBeat, setBlockSpan, setBlockAnchor,
     LIB_TEMPLATES, LIB_STATUSES, OUTLINE_TYPES, OUTLINE_COLORS,
     library, outline, libCategoryById, libEntryById, libEntryCategory,

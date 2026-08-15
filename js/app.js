@@ -337,6 +337,14 @@ window.App = (function () {
     b.textContent = on ? '🔗 联动' : '↔ 独立';
   }
 
+  function updateMultiSelectButton() {
+    const on = !!Store.state.multiSelectMode;
+    const b = $('#tl-multi-select');
+    if (!b) return;
+    b.classList.toggle('active', on);
+    b.textContent = on ? '🖱 多选（开）' : '🖱 多选';
+  }
+
   /* ---------------- 文档页 ---------------- */
   function loadDocumentIntoPage() {
     if (docLoaded) return;
@@ -619,7 +627,7 @@ window.App = (function () {
       '<li><b>双击事件块</b>：编辑标题、类型、颜色、时间与详细内容（富文本）</li>' +
       '<li><b>事件块标注到时间点</b>：每个事件块都归属一个具体时间点（编辑弹窗里可改「标注时间点」），<b>时间点对齐块的中央</b>，位置由时间点自动定位，不会越拖越乱</li>' +
       '<li><b>🔗 联动</b>（默认开启）：拖动事件块或时间点＝<b>整体移动</b>——它标注的时间点带着同时间点的所有事件一起走，<b>时间点永远不会互相跨越</b>；<b>按住 Shift 拖动</b>＝只移动选中的对象（改动具体内容时用）；<b>方向键</b>＝独立微调；<b>L</b>＝切换联动 / 独立</li>' +
-      '<li>重叠的事件块会自动分道堆叠；<b>上下拖动</b>可拉远单个事件块；按住 <b>Ctrl 点选多个</b>后上下拖动，会从被拖块开始按比例等距拉开，其他块不受影响</li>' +
+      '<li>重叠的事件块会自动分道堆叠；<b>上下拖动</b>可拉远单个事件块；点工具栏「🖱 多选」后直接点击即可多选（或 Ctrl/Shift 点击临时多选），再上下拖动会从被拖块开始按比例等距拉开</li>' +
       '<li>右键事件块：复制 / 删除 / 连线</li>' +
       '<li><b>连线</b>：每个事件块四边正中都有「挂钩」。选中源块 → 点「连线」→ 选<b>起点方向</b> → 点目标块 → 选<b>终点方向</b>，自动路由会绕开事件块；点<b>「🖊 自由轨迹」</b>则先点空白加折点、再点目标块，折点严格按你点的位置走</li>' +
       '<li><b>连线标注</b>：<b>双击标注</b>可改内容，<b>拖动标注</b>可移动位置；右键连线还可设颜色、改起点/终点方向、重置标注位置、恢复自动轨迹</li>' +
@@ -693,6 +701,13 @@ window.App = (function () {
     });
     $('#tl-order').addEventListener('click', orderBrowse);
     $('#tl-tag-btn').addEventListener('click', e => tagMenu(e.clientX, e.clientY));
+    const multiBtn = $('#tl-multi-select');
+    if (multiBtn) multiBtn.addEventListener('click', () => {
+      Store.setMultiSelectMode(!Store.state.multiSelectMode);
+      U.toast(Store.state.multiSelectMode
+        ? '多选已开启：直接点击事件块即可加入 / 移出多选；上下拖动可等距拉开'
+        : '多选已关闭：恢复普通单击选择（仍可 Ctrl/Shift 点击临时多选）', 'ok');
+    });
     $('#ts-exit').addEventListener('click', () => Store.setTrackTag(null));
     $('#tl-beat-link').addEventListener('click', () => {
       Store.setLinkedMode(!Store.state.linkedMode);
@@ -752,6 +767,7 @@ window.App = (function () {
       renderTagSummary();
       updateLayoutButton();
       updateLinkButton();
+      updateMultiSelectButton();
       Status.update();
       updateUndoRedo();
     });
@@ -790,6 +806,7 @@ window.App = (function () {
     Status.update();
     updateUndoRedo();
     updateLinkButton();
+    updateMultiSelectButton();
     activateEngine();
     U.toast('欢迎使用剧本时间轴！按 ? 或点击右上角帮助查看功能', 'ok', 3600);
   }

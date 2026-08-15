@@ -183,7 +183,7 @@ window.Tracks = (function () {
 
     el.addEventListener('click', e => {
       e.stopPropagation();
-      const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+      const additive = e.ctrlKey || e.metaKey || e.shiftKey || Store.state.multiSelectMode;
       Store.select({ type: 'block', id: b.id }, additive ? { additive: true } : null);
     });
 
@@ -218,8 +218,10 @@ window.Tracks = (function () {
       if (e.target.closest('.b-resize')) return;
       if (Store.state.linkFrom) return;
       e.preventDefault();
+      const additiveDown = e.ctrlKey || e.metaKey || e.shiftKey || Store.state.multiSelectMode;
       const multiPick = !vMode && Store.isBlockSelected(b.id) && Store.selectedBlockIds().length > 1;
-      Store.select({ type: 'block', id: b.id }, multiPick ? { keepSet: true } : null);
+      // 多选（Ctrl/Shift 或开关开启）时，mousedown 不清空已有选择，交给 click 切换
+      if (!additiveDown) Store.select({ type: 'block', id: b.id }, multiPick ? { keepSet: true } : null);
       const startClient = geom().clientPos(e);
       const origStart = b.start;
       const dur = b.end - b.start;
