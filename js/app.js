@@ -330,11 +330,13 @@ window.App = (function () {
   }
 
   function updateLinkButton() {
-    const on = Store.state.linkedMode;
+    const mode = Store.state.beatMode || 'ripple';
     const b = $('#tl-beat-link');
     if (!b) return;
-    b.classList.toggle('active', on);
-    b.textContent = on ? '🔗 联动' : '↔ 独立';
+    const map = { ripple: '↪ 波纹', linked: '🔗 联动', independent: '↔ 独立' };
+    b.classList.toggle('active', mode !== 'independent');
+    b.textContent = map[mode] || '↪ 波纹';
+    b.title = '时间点拖动模式：波纹（后点整体平移）→ 联动（左右邻居不动）→ 独立；Shift 临时切换，L 循环切换';
   }
 
   function updateMultiSelectButton() {
@@ -343,6 +345,15 @@ window.App = (function () {
     if (!b) return;
     b.classList.toggle('active', on);
     b.textContent = on ? '🖱 多选（开）' : '🖱 多选';
+  }
+
+  function updateCalendarButton() {
+    const f = Store.activeFile();
+    const cal = f && f.timeline && f.timeline.dateMode === 'calendar';
+    const b = $('#tl-calendar');
+    if (!b) return;
+    b.classList.toggle('active', !!cal);
+    b.textContent = cal ? '📅 日期（开）' : '📅 日期';
   }
 
   /* ---------------- 文档页 ---------------- */
@@ -555,10 +566,9 @@ window.App = (function () {
 
     if (e.key === 'l' || e.key === 'L') {
       e.preventDefault();
-      Store.setLinkedMode(!Store.state.linkedMode);
-      U.toast(Store.state.linkedMode
-        ? '联动拉伸模式：拖动事件块 / 时间点＝整体拉伸时间线（Shift＝独立移动）'
-        : '独立模式：拖动只移动选中的对象（按住 Shift 拖动可临时联动拉伸）', 'ok');
+      Store.cycleBeatMode();
+      const map = { ripple: '波纹模式：拖时间点 / 事件块 = 该点及后面所有点整体平移（PR 式 ripple）', linked: '联动模式：时间点只在左右邻居之间移动（roll）', independent: '独立模式：只移动选中对象' };
+      U.toast(map[Store.state.beatMode] || '', 'ok');
       return;
     }
 
@@ -591,6 +601,66 @@ window.App = (function () {
     if (e.key === 'F2') {
       if (sel && sel.type === 'block') openBlockEditor(sel.id);
     }
+  }
+
+  /* ---------------- 内置说明（使用说明 / 更新日志 / AI 维护规范） ---------------- */
+  function showManual() {
+    const d = document.createElement('div');
+    d.className = 'help-mask';
+    d.innerHTML =
+      '<div class="help-panel manual-panel">' +
+      '<div class="help-head"><b>📖 使用说明与更新日志</b><button class="help-close">×</button></div>' +
+      '<div class="help-body">' +
+      '<div class="manual-tabs">' +
+      '<button class="manual-tab active" data-pane="usage">🧭 使用说明</button>' +
+      '<button class="manual-tab" data-pane="changelog">📋 更新日志</button>' +
+      '<button class="manual-tab" data-pane="ai">🤖 AI 维护规范</button>' +
+      '</div>' +
+      '<div class="manual-pane" data-pane="usage">' +
+      '<h4>0. 这个工具是什么</h4><p>面向剧本 / 小说写作的可视化工作台：时间轴像 PR，事件块、时间点、连线；同一界面按文件切换引擎（时间轴 / 密室逃脱）。</p>' +
+      '<h4>1. 时间轴核心</h4><p>时间点不是孤立坐标，而是相邻间隔 gap 的端点：<code>pos[i+1]=pos[i]+gap[i]</code>。移动一个点 = 改它前面的 gap，后面所有点自然跟随。</p>' +
+      '<p>事件块锚定到时间点；块尾越过下一个时间点时会自动把下一点 ripple 到块尾（尾对齐下一点头）。</p>' +
+      '<h4>2. 拖动三模式（顶栏 / L / Shift）</h4><p><b>↪ 波纹</b>（默认）：拖 B，B 及后面所有点整体平移。<br><b>🔗 联动</b>：只重分配 B 前后两段，左右邻居不动。<br><b>↔ 独立</b>：只动选中对象。</p>' +
+      '<h4>3. 局部均分 / 分组</h4><p>Ctrl/Shift 多选时间点 → 工具栏「均分所选」；右键「按比例均分…」输入 1:2:3；「设置与下一节点间距…」直接改 gap。</p>' +
+      '<p>多选节点右键「把所选节点建为分组…」→ 标尺色带：拖色带整体平移、双击色带组内拉伸、右键锁定 / 解散。</p>' +
+      '<h4>4. 播放头双向</h4><p>右键事件块：▶ 事件块头对齐播放头 / 播放头移到这里。</p>' +
+      '<h4>5. 纵向间距 / 轨道比例 / 日历</h4><p>🖱 多选后上下拖动 = 1:2:3 等距拉开；时间重叠自动避让。<br>轨道表头 ×N = 单轨独立时间比例。<br>📅 日期 = 日历模式，节点右键设日期。</p>' +
+      '<h4>6. 密室逃脱引擎</h4><p>escape 文件切到 ▶ 试玩 / 🧩 谜题设计 / 📝 数据；每次进试玩重新开局，可存档读档。</p>' +
+      '</div>' +
+      '<div class="manual-pane" data-pane="changelog" hidden>' +
+      '<h4>v1.5.0（本地）时间轴核心重构</h4><ul>' +
+      '<li>gap 为真值、pos 派生；波纹 / 联动 / 独立三模式</li>' +
+      '<li>块尾对齐下一点头自动 ripple；事件块头对齐播放头</li>' +
+      '<li>所选区间均分 / 比例分配 / 单段 gap</li>' +
+      '<li>时间点分组色带（平移 / 拉伸 / 锁定）</li>' +
+      '<li>单轨独立时间比例、日历日期模式、拖动数值气泡、双击节点面板</li>' +
+      '</ul>' +
+      '<h4>v1.4.4</h4><p>修复 Ctrl/Shift 多选；新增 🖱 多选开关。</p>' +
+      '<h4>v1.4.3</h4><p>Hanan 网格 + A* 正交寻路；🖊 自由轨迹模式。</p>' +
+      '<h4>v1.4.2</h4><p>连线自动避障；yOff 纵向间距与多选等距拉开。</p>' +
+      '<h4>v1.4.1</h4><p>修复虚线残留；浮动锚点多退少补。</p>' +
+      '<h4>v1.4.0</h4><p>新增密室逃脱引擎与谜题A书房。</p>' +
+      '<h4>v1.3.1 及更早</h4><p>通用修复、资料小窗、协作修改包、资料库 / 大纲 / 项目面板 / 首版。</p>' +
+      '</div>' +
+      '<div class="manual-pane" data-pane="ai" hidden>' +
+      '<h4>任何 AI 修改本工具前必读（AGENTS.md）</h4><ul>' +
+      '<li>每次改动必须同步更新：docs/CHANGELOG.md、docs/使用说明.md、本弹窗、AGENTS.md。</li>' +
+      '<li>用户没让提交 / 推送时，禁止任何 git commit / push。</li>' +
+      '<li>先读 README + docs/时间轴核心重构设计.md，禁止补丁式修改。</li>' +
+      '<li>核心不变量：gap 真值 / pos 派生；ripple 只改前 gap；块尾不越过下一点；同轨重叠块纵向避让。</li>' +
+      '<li>改完跑 Node 单测 + tests/_smoke*.html 冒烟。</li>' +
+      '</ul>' +
+      '</div>' +
+      '</div></div>';
+    document.body.appendChild(d);
+    d.addEventListener('mousedown', e => { if (e.target === d) d.remove(); });
+    d.querySelector('.help-close').addEventListener('click', () => d.remove());
+    d.querySelectorAll('.manual-tab').forEach(t => {
+      t.addEventListener('click', () => {
+        d.querySelectorAll('.manual-tab').forEach(x => x.classList.toggle('active', x === t));
+        d.querySelectorAll('.manual-pane').forEach(p => { p.hidden = p.dataset.pane !== t.dataset.pane; });
+      });
+    });
   }
 
   /* ---------------- 帮助 ---------------- */
@@ -690,6 +760,7 @@ window.App = (function () {
     });
     $('#btn-import').addEventListener('click', e => importMenu(e.clientX, e.clientY));
     $('#btn-help').addEventListener('click', showHelp);
+    $('#btn-manual').addEventListener('click', showManual);
 
     $('#tl-add-track').addEventListener('click', () => Tracks.addTrack());
     $('#tl-add-block').addEventListener('click', () => Tracks.addBlock());
@@ -710,10 +781,9 @@ window.App = (function () {
     });
     $('#ts-exit').addEventListener('click', () => Store.setTrackTag(null));
     $('#tl-beat-link').addEventListener('click', () => {
-      Store.setLinkedMode(!Store.state.linkedMode);
-      U.toast(Store.state.linkedMode
-        ? '联动拉伸：拖动事件块 / 时间点＝整体拉伸时间线（Shift＝独立）'
-        : '独立模式：拖动只移动选中对象（Shift＝临时联动拉伸）', 'ok');
+      Store.cycleBeatMode();
+      const map = { ripple: '波纹模式：拖时间点 / 事件块 = 该点及后面所有点整体平移（PR 式 ripple）', linked: '联动模式：时间点只在左右邻居之间移动（roll）', independent: '独立模式：只移动选中对象' };
+      U.toast(map[Store.state.beatMode] || '', 'ok');
     });
     $('#tl-layout').addEventListener('click', () => {
       Store.setLayout(Store.state.layout === 'v' ? 'h' : 'v');
@@ -768,6 +838,7 @@ window.App = (function () {
       updateLayoutButton();
       updateLinkButton();
       updateMultiSelectButton();
+      updateCalendarButton();
       Status.update();
       updateUndoRedo();
     });
@@ -791,6 +862,11 @@ window.App = (function () {
         const el = U.$('.block[data-id="' + id + '"]');
         if (el) el.classList.add('selected');
       });
+      U.$$('.beat-marker.selected, .vbeat-marker.selected').forEach(el => el.classList.remove('selected'));
+      Store.selectedBeatIds().forEach(id => {
+        const el = U.$('.beat-marker[data-id="' + id + '"], .vbeat-marker[data-id="' + id + '"]');
+        if (el) el.classList.add('selected');
+      });
     });
     Store.on('edit-block', (id, opts) => openBlockEditor(id, opts));
     Store.on('timeline-refreshed', () => Flow.render());
@@ -807,6 +883,7 @@ window.App = (function () {
     updateUndoRedo();
     updateLinkButton();
     updateMultiSelectButton();
+    updateCalendarButton();
     activateEngine();
     U.toast('欢迎使用剧本时间轴！按 ? 或点击右上角帮助查看功能', 'ok', 3600);
   }

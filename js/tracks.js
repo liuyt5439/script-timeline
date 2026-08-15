@@ -37,23 +37,24 @@ window.Tracks = (function () {
     });
     const res = {};
     p.tracks.forEach(t => {
-      const bs = byTrack[t.id].slice().sort((a, b) => a.start - b.start || a.id.localeCompare(b.id));
-      const ends = new Map();   // lane -> 该道当前最晚结束时间
+      const scale = U.isNum(t.timeScale) ? t.timeScale : 1;
+      const bs = byTrack[t.id].slice().sort((a, b) => a.start * scale - b.start * scale || a.id.localeCompare(b.id));
+      const ends = new Map();   // lane -> 该道当前最晚结束时间（已乘轨道比例）
       const assign = {};
       // 先放置手动排道的块（用户上下拖动指定）
       bs.forEach(b => {
         if (U.isNum(b.lane) && b.lane >= 0) {
           assign[b.id] = b.lane;
-          ends.set(b.lane, Math.max(ends.has(b.lane) ? ends.get(b.lane) : -Infinity, b.end));
+          ends.set(b.lane, Math.max(ends.has(b.lane) ? ends.get(b.lane) : -Infinity, b.end * scale));
         }
       });
       // 其余自动分道：放进没有时间冲突的最靠前的道
       bs.forEach(b => {
         if (assign[b.id] != null) return;
         let lane = 0;
-        while (ends.has(lane) && ends.get(lane) > b.start) lane++;
+        while (ends.has(lane) && ends.get(lane) > b.start * scale) lane++;
         assign[b.id] = lane;
-        ends.set(lane, Math.max(ends.has(lane) ? ends.get(lane) : -Infinity, b.end));
+        ends.set(lane, Math.max(ends.has(lane) ? ends.get(lane) : -Infinity, b.end * scale));
       });
       const maxLane = Object.keys(assign).reduce((m, id) => Math.max(m, assign[id]), -1);
       res[t.id] = { count: Math.max(1, maxLane + 1), assign };
@@ -61,7 +62,43 @@ window.Tracks = (function () {
     return res;
   }
 
-  /* ---------------- 吸附 ---------------- */
+  /* ---------------- 纵向碰撞避让 ----------------
+     时间上重叠的块必须错开：先按 lane（自动分道）给基础位置，
+     再叠加用户手动 yOff；如果手动偏移让两个“时间重叠”的块撞上，
+     就把下面的块继续往下推，直到互不重叠。时间不重叠的块不受影响。 */
+  function resolveYOffsets(blocks, lanes, laneH) {
+    const eff = {};
+    const laneOf = b => {
+      const info = lanes[b.trackId];
+      return info && info.assign[b.id] != null ? info.assign[b.id] : 0;
+    };
+    const sizeOf = b => blockSize(b, false, laneH).h;
+    // 先把每个块的上边界夹进轨道顶部，再开始避让，避免“夹顶”后又产生重叠
+    blocks.forEach(b => {
+      const baseTop = laneOf(b) * laneH + (laneH - sizeOf(b)) / 2;
+      eff[b.id] = Math.max(b.yOff || 0, -baseTop + 6);
+    });
+    const centerOf = b => laneOf(b) * laneH + laneH / 2 + eff[b.id];
+    const overlaps = (a, b) => a.end > b.start && b.end > a.start;
+    let changed = true, guard = 0;
+    while (changed && guard++ < 60) {
+      changed = false;
+      const sorted = blocks.slice().sort((a, b) => centerOf(a) - centerOf(b));
+      for (let i = 0; i < sorted.length; i++) {
+        for (let j = i + 1; j < sorted.length; j++) {
+          const a = sorted[i], b = sorted[j];
+          if (!overlaps(a, b)) continue;
+          const need = (sizeOf(a) + sizeOf(b)) / 2 + 8;
+          const diff = centerOf(b) - centerOf(a);
+          if (diff < need) {
+            eff[b.id] += need - diff;
+            changed = true;
+          }
+        }
+      }
+    }
+    return eff;
+  }
   function snapUnit(u) {
     let s = Math.round(u * 20) / 20;
     for (const beat of Store.beats()) {
@@ -82,7 +119,7 @@ window.Tracks = (function () {
     };
   }
 
-  function blockEl(b, lane, vMode, laneSize) {
+  function blockEl(b, lane, vMode, laneSize, yOffOverride) {
     const ls = laneSize || (vMode ? LANE_W() : LANE_H());
     const size = blockSize(b, vMode, laneSize);
     const el = document.createElement('div');
@@ -90,16 +127,19 @@ window.Tracks = (function () {
     el.dataset.id = b.id;
     el.dataset.lane = lane;
     const ppu = Timeline.pxPerUnit();
-    const durPx = Math.max((b.end - b.start) * ppu, 16);
+    const tr2 = Store.trackOf(b.trackId);
+    const ts = tr2 && U.isNum(tr2.timeScale) ? tr2.timeScale : 1;
+    const durPx = Math.max((b.end - b.start) * ts * ppu, 16);
     if (vMode) {
-      el.style.top = (b.start * ppu) + 'px';
+      el.style.top = (b.start * ts * ppu) + 'px';
       el.style.left = (lane * ls + (ls - BLOCK_W) / 2) + 'px';
       el.style.height = durPx + 'px';
       el.style.width = BLOCK_W + 'px';
     } else {
-      el.style.left = (b.start * ppu) + 'px';
+      el.style.left = (b.start * ts * ppu) + 'px';
       const baseTop = lane * ls + (ls - size.h) / 2;
-      const yOff = Math.max(b.yOff || 0, -baseTop + 6);
+      const rawOff = U.isNum(yOffOverride) ? yOffOverride : (b.yOff || 0);
+      const yOff = Math.max(rawOff, -baseTop + 6);
       el.style.top = (baseTop + yOff) + 'px';
       el.style.width = durPx + 'px';
       el.style.height = size.h + 'px';
@@ -203,6 +243,11 @@ window.Tracks = (function () {
         { label: '📋 复制事件块', action: () => duplicateBlock(b.id) },
         { label: '🔗 从此块连线', action: () => Flow.beginLink(b.id) },
         { label: '🖊 从此块自由连线', action: () => Flow.beginFreeLink(b.id) },
+        { label: '▶ 事件块头对齐播放头', action: () => {
+          if (Store.state.playhead == null) { U.toast('请先在标尺上点击放置播放头', 'err'); return; }
+          Store.mutate('事件块对齐播放头', () => Store.moveBlockToPlayhead(b.id));
+          U.toast('已把事件块头对齐播放头', 'ok');
+        } },
         { label: '播放头移到这里', action: () => Timeline.setPlayhead(b.start) },
         ...(U.isNum(b.lane) || U.isNum(b.yOff) ? [{ label: '↕ 恢复自动排道 / 归位', action: () => {
           Store.mutate('恢复自动排道', () => { b.lane = null; if (U.isNum(b.yOff)) delete b.yOff; });
@@ -258,19 +303,23 @@ window.Tracks = (function () {
         vOrig = vGroup.map(gb => gb.yOff || 0);
       }
 
-      // 联动模式（默认）：拖动事件块 = 拖动它「标注」的时间点，整体移动
-      // 同一时间点的其它事件块一起走，时间点永不跨越相邻节点；按住 Shift = 独立移动
-      const stretchMode = Store.state.linkedMode !== e.shiftKey;
+      // 拖动模式：ripple（默认，动点并带动后点整体平移）| linked（旧联动 roll）| independent（只动块）
+      // 按住 Shift 临时切换到另一种模式
+      const dragMode = Store.state.beatMode || 'ripple';
+      const stretchMode = dragMode === 'independent' ? e.shiftKey : !e.shiftKey;
       let anchor = null, anchorLo = -Infinity, anchorHi = Infinity, anchorOffset = 0, anchorEl = null;
       if (stretchMode) {
         anchor = Store.blockAnchor(b);
         if (anchor) {
           const bs = Store.beats().slice().sort((a, c) => a.pos - c.pos);
           const i = bs.findIndex(x => x.id === anchor.id);
-          anchorLo = i > 0 ? bs[i - 1].pos + 0.06 : -Infinity;
-          anchorHi = i < bs.length - 1 ? bs[i + 1].pos - 0.06 : Infinity;
+          const minGap = Store.MIN_GAP || 0.06;
+          anchorLo = i > 0 ? bs[i - 1].pos + minGap : -Infinity;
+          anchorHi = (dragMode === 'linked' && i < bs.length - 1) ? bs[i + 1].pos - minGap : Infinity;
           anchorOffset = (b.start + b.end) / 2 - anchor.pos;   // 居中：时间点对齐块中点
           anchorEl = U.$(vMode ? '.vbeat-marker[data-id="' + anchor.id + '"]' : '.beat-marker[data-id="' + anchor.id + '"]');
+          // 原点固定：锚定在第一个时间点时，波纹/联动都不动点，改为独立移动块
+          if (i === 0) { anchor = null; anchorEl = null; }
         }
       }
 
@@ -329,7 +378,7 @@ window.Tracks = (function () {
           const timeChanged = Math.abs(np - anchor.pos) > 0.001;
           if (timeChanged || laneChanged || yChanged) {
             Store.mutate(label, () => {
-              if (timeChanged) Store.moveBeat(anchor.id, anchor.pos + (s - origStart));
+              if (timeChanged) Store.moveBeat(anchor.id, anchor.pos + (s - origStart), dragMode);
               if (laneChanged) b.lane = tl;
               if (yChanged) {
                 const shifted = distributeYOff(vOrig, vIndex, dPx);
@@ -346,7 +395,7 @@ window.Tracks = (function () {
           const timeChanged = Math.abs(s - origStart) > 0.001;
           if (timeChanged || laneChanged || yChanged) {
             Store.mutate(label, () => {
-              if (timeChanged) Store.setBlockSpan(b, s, s + dur);
+              if (timeChanged) Store.setBlockSpanRipple(b, s, s + dur);
               if (laneChanged) b.lane = tl;
               if (yChanged) {
                 const shifted = distributeYOff(vOrig, vIndex, dPx);
@@ -419,7 +468,7 @@ window.Tracks = (function () {
             en = U.clamp(en, origStart + minDur, maxU);
           }
           if (Math.abs(s - b.start) > 0.001 || Math.abs(en - b.end) > 0.001) {
-            Store.mutate('调整事件块范围', () => Store.setBlockSpan(b, s, en));
+            Store.mutate('调整事件块范围', () => Store.setBlockSpanRipple(b, s, en));
           } else {
             Flow.render();
           }
@@ -569,13 +618,29 @@ window.Tracks = (function () {
     count.textContent = cnt;
     count.title = '事件块数量';
 
+    const scaleBadge = document.createElement('span');
+    scaleBadge.className = 'track-scale-badge';
+    scaleBadge.textContent = '×' + (U.isNum(t.timeScale) ? t.timeScale : 1);
+    scaleBadge.title = '此剧情线的独立时间比例（右键轨道可设置）';
+    scaleBadge.addEventListener('click', e => { e.stopPropagation(); setTrackScaleDialog(t.id); });
+
     const del = document.createElement('button');
     del.className = 'track-del';
     del.textContent = '×';
     del.title = '删除剧情线';
     del.addEventListener('click', e => { e.stopPropagation(); deleteTrack(t.id); });
 
-    return { name, swatch, count, del };
+    return { name, swatch, count, scaleBadge, del };
+  }
+
+  function setTrackScaleDialog(trackId) {
+    const t = Store.trackOf(trackId);
+    if (!t) return;
+    const v = prompt('剧情线「' + t.name + '」的独立时间比例（1 = 与全局一致）：', (U.isNum(t.timeScale) ? t.timeScale : 1).toString());
+    if (v == null) return;
+    const s = parseFloat(v);
+    if (!U.isNum(s) || s <= 0) { U.toast('请输入正数，例如 0.5 / 1 / 1.5', 'err'); return; }
+    Store.mutate('设置剧情线时间比例', () => Store.setTrackTimeScale(trackId, s));
   }
 
   function bindTrackContainer(container, t) {
@@ -590,6 +655,7 @@ window.Tracks = (function () {
       U.showMenu(e.clientX, e.clientY, [
         { label: Store.state.focusTrack === t.id ? '取消聚焦' : '聚焦此剧情线', action: () => toggleFocus(t.id) },
         { label: '＋ 在此线添加事件块', action: () => addBlock(t.id) },
+        { label: '⚖️ 设置此线独立时间比例…', action: () => setTrackScaleDialog(t.id) },
         { label: '↑ 上移', action: () => moveTrack(t.id, -1) },
         { label: '↓ 下移', action: () => moveTrack(t.id, 1) },
         { sep: true },
@@ -666,12 +732,13 @@ window.Tracks = (function () {
       // 轨道高度：至少容纳本轨最高的块（自定义块高会自动撑高轨道）
       const maxBh = visBlocks.reduce((m, b) => Math.max(m, U.isNum(b.bh) ? b.bh : BLOCK_H), 0);
       const laneH = Math.max(t.laneH || LANE_H(), maxBh + 8);
-      // 轨道高度 = 自动分道所需高度，再按每个块的 yOff 向下撑开
+      // 先解决“时间上重叠”的块之间的纵向碰撞，再按各块 yOff 向下撑开轨道
+      const effY = resolveYOffsets(visBlocks, lanes, laneH);
       let h = lc.count * laneH;
       visBlocks.forEach(b => {
         const lane = lc.assign[b.id] != null ? lc.assign[b.id] : 0;
         const size = blockSize(b, false, laneH);
-        const bottom = lane * laneH + (laneH - size.h) / 2 + (b.yOff || 0) + size.h;
+        const bottom = lane * laneH + (laneH - size.h) / 2 + effY[b.id] + size.h;
         h = Math.max(h, bottom + 8);
       });
       const cnt = visBlocks.length;
@@ -683,7 +750,7 @@ window.Tracks = (function () {
       row.style.height = h + 'px';
       row.dataset.trackId = t.id;
       const c = buildTrackControls(t, cnt);
-      row.append(c.name, c.swatch, c.count, c.del);
+      row.append(c.name, c.swatch, c.count, c.scaleBadge, c.del);
       bindTrackContainer(row, t);
       // 侧边栏行底也提供拖拽手柄（整条边界可拉）
       const rhSide = document.createElement('div');
@@ -696,10 +763,12 @@ window.Tracks = (function () {
       sb.appendChild(row);
 
       // 轨道区
+      const ts = U.isNum(t.timeScale) ? t.timeScale : 1;
+      const trackCw = cw * ts;
       const area = document.createElement('div');
       area.className = 'track-area' + (focusId === t.id ? ' focused' : '') + (focusId && focusId !== t.id ? ' dimmed' : '') + (pred && !visBlocks.length ? ' dimmed' : '');
       area.style.height = h + 'px';
-      area.style.width = cw + 'px';
+      area.style.width = trackCw + 'px';
       area.dataset.trackId = t.id;
       for (let i = 1; i < lc.count; i++) {
         const ln = document.createElement('div');
@@ -709,15 +778,15 @@ window.Tracks = (function () {
       }
       visBlocks.forEach(b => {
         const lane = lc.assign[b.id] != null ? lc.assign[b.id] : 0;
-        const el = blockEl(b, lane, false, laneH);
+        const el = blockEl(b, lane, false, laneH, effY[b.id]);
         area.appendChild(el);
         const size = blockSize(b, false, laneH);
         const baseY = lane * laneH + (laneH - size.h) / 2;
-        const yOff = Math.max(b.yOff || 0, -baseY + 6);
+        const yOff = Math.max(effY[b.id], -baseY + 6);
         posMap[b.id] = {
-          x: SIDEBAR_W() + b.start * ppu,
+          x: SIDEBAR_W() + b.start * ts * ppu,
           y: RULER_H() + y + baseY + yOff,
-          w: size.w, h: size.h,
+          w: Math.max((b.end - b.start) * ts * ppu, 16), h: size.h,
         };
       });
       // 行高拖拽手柄
@@ -800,7 +869,7 @@ window.Tracks = (function () {
       hc.style.left = acc[t.id] + 'px';
       hc.style.width = widths[t.id] + 'px';
       const c = buildTrackControls(t, visBlocks.length);
-      hc.append(c.name, c.swatch, c.count, c.del);
+      hc.append(c.name, c.swatch, c.count, c.scaleBadge, c.del);
       bindTrackContainer(hc, t);
       // 表头列右缘也提供拖拽手柄
       const rhHead = document.createElement('div');
@@ -846,14 +915,15 @@ window.Tracks = (function () {
       }
       visBlocks.forEach(b => {
         const lane = lc.assign[b.id] != null ? lc.assign[b.id] : 0;
+        const ts = U.isNum(t.timeScale) ? t.timeScale : 1;
         const el = blockEl(b, lane, true, laneW);
         col.appendChild(el);
         const size = blockSize(b, true, laneW);
         posMap[b.id] = {
           x: SIDEBAR_W() + acc[t.id] + lane * laneW + (laneW - BLOCK_W) / 2,
-          y: HEADER_H() + b.start * ppu,
+          y: HEADER_H() + b.start * ts * ppu,
           w: size.w,
-          h: size.h,
+          h: Math.max((b.end - b.start) * ts * ppu, 16),
         };
       });
       // 列宽拖拽手柄
@@ -911,5 +981,5 @@ window.Tracks = (function () {
 
   function getPosMap() { return posMap; }
 
-  return { render, getPosMap, setPositions: m => { posMap = m; }, computeLanes, addTrack, deleteTrack, addBlock, duplicateBlock, deleteBlock, toggleFocus, _test: { distributeYOff } };
+  return { render, getPosMap, setPositions: m => { posMap = m; }, computeLanes, addTrack, deleteTrack, addBlock, duplicateBlock, deleteBlock, toggleFocus, _test: { distributeYOff, resolveYOffsets } };
 })();

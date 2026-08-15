@@ -16,13 +16,15 @@ window.Store = (function () {
     project: null,         // 当前打开的文件内容（兼容旧代码，始终等于工作区里的活动文件对象）
     selection: null,      // {type:'block'|'track'|'link'|'beat', id}
     blockSet: new Set(),  // 多选的事件块 id（Ctrl/Shift 点击加入）
+    beatSet: new Set(),   // 多选的时间点 id
     playhead: null,       // 播放头位置（单位）
     focusTrack: null,     // 聚焦的轨道 id
     linkFrom: null,       // 连线模式的起点块 id
     orderMode: false,     // 顺序浏览模式
     trackTag: null,       // 标签追踪：只显示含该标签的事件块
     layout: 'h',          // 时间轴方向：h 横向 / v 纵向
-    linkedMode: true,     // 联动模式：拖动事件块时带动最近的时间节点（时间轴跟着拉伸）
+    linkedMode: true,     // 兼容字段（旧：联动拖动开关）
+    beatMode: 'ripple',   // 时间点拖动：ripple（默认，后点整体平移）| linked（旧联动）| independent
     multiSelectMode: false, // 多选开关：开启后普通点击即加入/移出事件块多选
   };
 
@@ -204,6 +206,15 @@ window.Store = (function () {
     d.timeline = d.timeline || {};
     d.timeline.beats = Array.isArray(d.timeline.beats) ? d.timeline.beats : [];
     d.timeline.zoom = U.isNum(d.timeline.zoom) ? d.timeline.zoom : 1;
+    d.timeline.dateMode = d.timeline.dateMode === 'calendar' ? 'calendar' : 'abstract';
+    d.timeline.beatGroups = Array.isArray(d.timeline.beatGroups) ? d.timeline.beatGroups : [];
+    d.timeline.beatGroups.forEach(g => {
+      g.id = g.id || U.uid('bg');
+      g.name = g.name || '分组';
+      g.color = g.color || '#4f8cff';
+      g.locked = !!g.locked;
+    });
+    d.timeline.beats.forEach(b => { b.date = b.date || ''; b.groupId = b.groupId || null; });
     d.tracks = Array.isArray(d.tracks) ? d.tracks : [];
     d.blocks = Array.isArray(d.blocks) ? d.blocks : [];
     d.links = Array.isArray(d.links) ? d.links : [];
@@ -216,6 +227,7 @@ window.Store = (function () {
     d.tracks.forEach(t => {
       if (!U.isNum(t.laneH) || t.laneH < 30) t.laneH = 68;
       if (!U.isNum(t.laneW) || t.laneW < 100) t.laneW = 170;
+      if (!U.isNum(t.timeScale) || t.timeScale <= 0) t.timeScale = 1;
     });
     d.blocks.forEach(b => {
       if (!Array.isArray(b.tags)) b.tags = [];
@@ -248,6 +260,8 @@ window.Store = (function () {
         { id: 'b2', pos: 1, label: '结束' },
       ];
     }
+    ensureBeatGaps(d.timeline.beats);
+    syncBeatPositions(d.timeline.beats);
     return d;
   }
 
@@ -340,7 +354,7 @@ window.Store = (function () {
   const canUndo = () => history.undo.length > 0;
   const canRedo = () => history.redo.length > 0;
 
-  /* ---------------- 选择（支持 Ctrl/Shift 多选事件块） ---------------- */
+  /* ---------------- 选择（支持 Ctrl/Shift 多选事件块 / 时间点） ---------------- */
   function select(sel, opts) {
     state.selection = sel;
     if (sel && sel.type === 'block') {
@@ -362,9 +376,30 @@ window.Store = (function () {
         state.blockSet.clear();
         state.blockSet.add(sel.id);
       }
+    } else if (sel && sel.type === 'beat') {
+      if (opts && opts.additive) {
+        if (state.beatSet.has(sel.id)) {
+          state.beatSet.delete(sel.id);
+          const remaining = Array.from(state.beatSet);
+          state.selection = remaining.length
+            ? { type: 'beat', id: remaining[remaining.length - 1] }
+            : null;
+        } else {
+          state.beatSet.add(sel.id);
+          state.selection = sel;
+        }
+      } else if (opts && opts.keepSet) {
+        state.beatSet.add(sel.id);
+      } else {
+        state.beatSet.clear();
+        state.beatSet.add(sel.id);
+      }
     } else {
-      // 选中轨道/连线/节点或取消选择时，退出事件块多选
-      if (!sel || sel.type !== 'block') state.blockSet.clear();
+      // 选中轨道/连线/取消选择时，退出事件块与时间点多选
+      if (!sel || (sel.type !== 'block' && sel.type !== 'beat')) {
+        state.blockSet.clear();
+        state.beatSet.clear();
+      }
     }
     emit('selection', sel);
   }
@@ -383,6 +418,24 @@ window.Store = (function () {
     const p = state.project;
     if (!p) return [];
     return selectedBlockIds().map(id => p.blocks.find(b => b.id === id)).filter(Boolean);
+  }
+
+  function isBeatSelected(id) {
+    return state.beatSet.has(id) || !!(state.selection && state.selection.type === 'beat' && state.selection.id === id);
+  }
+
+  function selectedBeatIds() {
+    const ids = Array.from(state.beatSet);
+    if (state.selection && state.selection.type === 'beat') ids.push(state.selection.id);
+    return Array.from(new Set(ids));
+  }
+
+  function selectedBeats() {
+    const p = state.project;
+    if (!p) return [];
+    const map = {};
+    p.timeline.beats.forEach(b => { map[b.id] = b; });
+    return selectedBeatIds().map(id => map[id]).filter(Boolean);
   }
 
   function selectedBlock() {
@@ -1357,7 +1410,13 @@ window.Store = (function () {
   function maxBlockEnd() {
     const bs = blocks();
     if (!bs.length) return 0;
-    return Math.max(...bs.map(b => b.end));
+    let max = 0;
+    bs.forEach(b => {
+      const t = trackOf(b.trackId);
+      const scale = t && U.isNum(t.timeScale) ? t.timeScale : 1;
+      max = Math.max(max, (b.end || 0) * scale);
+    });
+    return max;
   }
 
   function timelineExtent() {
@@ -1405,7 +1464,23 @@ window.Store = (function () {
 
   function setLinkedMode(v) {
     state.linkedMode = !!v;
+    state.beatMode = v ? 'linked' : 'independent';
     emit('change', {});
+  }
+
+  function setBeatMode(mode) {
+    state.beatMode = ['ripple', 'linked', 'independent'].includes(mode) ? mode : 'ripple';
+    state.linkedMode = state.beatMode === 'linked';
+    emit('change', {});
+  }
+
+  const nextBeatMode = () => {
+    const order = ['ripple', 'linked', 'independent'];
+    return order[(order.indexOf(state.beatMode) + 1) % order.length];
+  };
+
+  function cycleBeatMode() {
+    setBeatMode(nextBeatMode());
   }
 
   function setMultiSelectMode(v) {
@@ -1425,8 +1500,54 @@ window.Store = (function () {
      - 块的 end = start + duration；
      - 时间点移动 / 均分 / 增删后调用 resyncBlocks()，块自动定位到正确位置；
      - 拖动时间点（或它上面的块）＝整体移动，时间点永不跨越相邻节点。 */
+  const MIN_GAP = 0.06;
+
   function sortedBeats() {
     return state.project.timeline.beats.slice().sort((a, b) => a.pos - b.pos);
+  }
+
+  // gap = 到下一个时间点的间隔（最后一点为 null）。旧档没有 gap 时由 pos 差推导。
+  function ensureBeatGaps(beats) {
+    beats.sort((a, b) => (a.pos || 0) - (b.pos || 0));
+    beats.forEach((b, i) => {
+      if (i < beats.length - 1) {
+        if (!U.isNum(b.gap) || b.gap < MIN_GAP) b.gap = Math.max(MIN_GAP, beats[i + 1].pos - b.pos);
+      } else {
+        b.gap = null;
+      }
+    });
+  }
+
+  // pos 是派生值：pos[0]=0，pos[i+1]=pos[i]+gap[i]
+  function syncBeatPositions(beats) {
+    let p = 0;
+    beats.forEach((b, i) => {
+      b.pos = p;
+      if (i < beats.length - 1) {
+        if (!U.isNum(b.gap) || b.gap < MIN_GAP) b.gap = MIN_GAP;
+        p += b.gap;
+      }
+    });
+  }
+
+  function beatGap(b, beatsList) {
+    const bs = beatsList || state.project.timeline.beats;
+    const sorted = bs.slice().sort((x, y) => x.pos - y.pos);
+    const i = sorted.findIndex(x => x.id === b.id);
+    if (i < 0 || i >= sorted.length - 1) return null;
+    const g = sorted[i].gap;
+    return U.isNum(g) && g >= MIN_GAP ? g : MIN_GAP;
+  }
+
+  function setBeatGap(beatId, gap) {
+    const beats = state.project.timeline.beats;
+    const sorted = sortedBeats();
+    const i = sorted.findIndex(x => x.id === beatId);
+    if (i < 0 || i >= sorted.length - 1) return false;
+    sorted[i].gap = Math.max(MIN_GAP, U.isNum(gap) ? gap : MIN_GAP);
+    syncBeatPositions(beats);
+    resyncBlocks();
+    return true;
   }
 
   // 块锚定的时间点对象（锚点失效时就近重挂）
@@ -1461,22 +1582,180 @@ window.Store = (function () {
     });
   }
 
-  // 移动某个时间节点（在左右相邻节点之间，永不跨越）；其锚定的块自动跟随
-  function moveBeat(beatId, newPos) {
-    const beats = sortedBeats();
-    const i = beats.findIndex(x => x.id === beatId);
+  // 移动某个时间节点。mode:
+  //   ripple   —— 只改前一个 gap，本点及后面所有点整体平移（PR 波纹编辑）
+  //   linked   —— 改前后两个 gap（roll），左右邻居保持不动（旧联动）
+  //   independent —— 不动时间点
+  function moveBeat(beatId, newPos, mode) {
+    const beats = state.project.timeline.beats;
+    const sorted = sortedBeats();
+    const i = sorted.findIndex(x => x.id === beatId);
     if (i < 0) return false;
-    const lo = i > 0 ? beats[i - 1].pos + 0.06 : -Infinity;
-    const hi = i < beats.length - 1 ? beats[i + 1].pos - 0.06 : Infinity;
-    const np = U.clamp(newPos, lo, hi);
-    const be = beats[i];
-    if (Math.abs(np - be.pos) < 1e-9) return false;
-    be.pos = np;
+    const mode2 = mode || state.beatMode;
+    if (mode2 === 'independent') return false;
+    if (i === 0 && mode2 === 'ripple') return false; // 原点不可 ripple
+
+    const delta = newPos - sorted[i].pos;
+    if (Math.abs(delta) < 1e-9) return false;
+
+    if (mode2 === 'ripple') {
+      const prev = sorted[i - 1];
+      const minPrev = prev.pos + MIN_GAP;
+      const np = Math.max(newPos, minPrev);
+      const d = np - sorted[i].pos;
+      prev.gap = Math.max(MIN_GAP, prev.gap + d);
+    } else {
+      // linked：左右相邻点不动，仅重分配“前 gap”与“后 gap”（roll）
+      const prev = i > 0 ? sorted[i - 1] : null;
+      const next = i < sorted.length - 1 ? sorted[i + 1] : null;
+      const lo = prev ? prev.pos + MIN_GAP : sorted[i].pos;
+      const hi = next ? next.pos - MIN_GAP : sorted[i].pos;
+      const np = U.clamp(newPos, lo, hi);
+      const d = np - sorted[i].pos;
+      if (Math.abs(d) < 1e-9) return false;
+      if (prev) prev.gap = Math.max(MIN_GAP, prev.gap + d);
+      if (next) sorted[i].gap = Math.max(MIN_GAP, (U.isNum(sorted[i].gap) ? sorted[i].gap : next.pos - sorted[i].pos) - d);
+    }
+    syncBeatPositions(beats);
     resyncBlocks();
     return true;
   }
 
-  // 设置块的绝对范围：更新锚点（按块的中点就近）、offset 与 duration
+  // 把时间点及后面所有点整体平移 delta（不越过前一点）
+  function rippleBeatBy(beatId, delta) {
+    const sorted = sortedBeats();
+    const i = sorted.findIndex(x => x.id === beatId);
+    if (i < 0 || i === 0) return false;
+    const prev = sorted[i - 1];
+    const d = Math.max(delta, MIN_GAP - prev.gap);
+    prev.gap += d;
+    syncBeatPositions(state.project.timeline.beats);
+    resyncBlocks();
+    return true;
+  }
+
+  // 全局均分：所有 gap = 1
+  function evenAllBeats() {
+    const beats = state.project.timeline.beats;
+    beats.forEach((b, i) => { b.gap = i < beats.length - 1 ? 1 : null; });
+    syncBeatPositions(beats);
+    resyncBlocks();
+  }
+
+  // 局部均分：只重写 [first..last] 内部的 gap，区间外完全不动
+  function evenBeatRange(firstId, lastId) {
+    const sorted = sortedBeats();
+    let i = sorted.findIndex(x => x.id === firstId);
+    let j = sorted.findIndex(x => x.id === lastId);
+    if (i < 0 || j < 0 || j - i < 1) return false;
+    const span = sorted[j].pos - sorted[i].pos;
+    const n = j - i;
+    for (let k = i; k < j; k++) sorted[k].gap = span / n;
+    syncBeatPositions(state.project.timeline.beats);
+    resyncBlocks();
+    return true;
+  }
+
+  // 按权重比例重写 [first..last] 内部 gap（总长不变）
+  function scaleBeatRange(firstId, lastId, weights) {
+    const sorted = sortedBeats();
+    let i = sorted.findIndex(x => x.id === firstId);
+    let j = sorted.findIndex(x => x.id === lastId);
+    if (i < 0 || j < 0 || j - i < 1) return false;
+    const w = Array.isArray(weights) ? weights : [];
+    if (w.length !== j - i || !w.length || w.reduce((s, x) => s + (U.isNum(x) ? x : 0), 0) <= 0) return false;
+    const span = sorted[j].pos - sorted[i].pos;
+    const total = w.reduce((s, x) => s + x, 0);
+    let acc = 0, prevFrac = 0;
+    for (let k = i; k < j; k++) {
+      acc += w[k - i];
+      const frac = acc / total;
+      sorted[k].gap = Math.max(MIN_GAP, span * (frac - prevFrac));
+      prevFrac = frac;
+    }
+    syncBeatPositions(state.project.timeline.beats);
+    resyncBlocks();
+    return true;
+  }
+
+  // 时间点分组容器：一组连续节点可整体平移 / 组内拉伸 / 锁定
+  function createBeatGroup(name, color, beatIds) {
+    const p = state.project;
+    const sorted = sortedBeats();
+    const ids = (beatIds || []).filter(id => sorted.some(b => b.id === id));
+    if (ids.length < 2) return null;
+    const g = { id: U.uid('bg'), name: name || '分组', color: color || '#4f8cff', locked: false };
+    p.timeline.beatGroups.push(g);
+    p.timeline.beats.forEach(b => { if (ids.includes(b.id)) b.groupId = g.id; });
+    return g;
+  }
+
+  function removeBeatGroup(groupId) {
+    const p = state.project;
+    p.timeline.beatGroups = p.timeline.beatGroups.filter(g => g.id !== groupId);
+    p.timeline.beats.forEach(b => { if (b.groupId === groupId) b.groupId = null; });
+  }
+
+  function setBeatGroupLock(groupId, locked) {
+    const g = state.project.timeline.beatGroups.find(x => x.id === groupId);
+    if (g) g.locked = !!locked;
+  }
+
+  function beatGroupOf(beat) {
+    const p = state.project;
+    if (!beat || !beat.groupId) return null;
+    return p.timeline.beatGroups.find(g => g.id === beat.groupId) || null;
+  }
+
+  // 整体平移分组：修改分组前一个 gap，分组及后续节点整体 ripple
+  function moveBeatGroup(groupId, delta) {
+    const p = state.project;
+    const g = p.timeline.beatGroups.find(x => x.id === groupId);
+    if (!g || g.locked) return false;
+    const sorted = sortedBeats();
+    const members = sorted.filter(b => b.groupId === groupId);
+    if (!members.length) return false;
+    return rippleBeatBy(members[0].id, delta);
+  }
+
+  // 组内拉伸：只缩放组内 gap，组外不动
+  function scaleBeatGroup(groupId, factor) {
+    const p = state.project;
+    const g = p.timeline.beatGroups.find(x => x.id === groupId);
+    if (!g || g.locked) return false;
+    const sorted = sortedBeats();
+    const members = sorted.filter(b => b.groupId === groupId);
+    if (members.length < 2) return false;
+    const i = sorted.findIndex(b => b.id === members[0].id);
+    const j = sorted.findIndex(b => b.id === members[members.length - 1].id);
+    const oldSpan = sorted[j].pos - sorted[i].pos;
+    const newSpan = Math.max((j - i) * MIN_GAP, oldSpan * factor);
+    const scale = newSpan / oldSpan;
+    for (let k = i; k < j; k++) sorted[k].gap *= scale;
+    syncBeatPositions(p.timeline.beats);
+    resyncBlocks();
+    return true;
+  }
+
+  function setTrackTimeScale(trackId, scale) {
+    const t = trackOf(trackId);
+    if (!t) return;
+    t.timeScale = U.clamp(scale, 0.1, 10);
+    emit('change', {});
+  }
+
+  function setBeatDate(beatId, date) {
+    const b = beatById(beatId);
+    if (!b) return;
+    b.date = String(date || '');
+    emit('change', {});
+  }
+
+  function setTimelineDateMode(mode) {
+    const p = state.project;
+    p.timeline.dateMode = mode === 'calendar' ? 'calendar' : 'abstract';
+    emit('change', {});
+  }
   function setBlockSpan(b, start, end) {
     const dur = Math.max(0.05, end - start);
     const center = start + dur / 2;
@@ -1515,6 +1794,32 @@ window.Store = (function () {
     const center = be.pos + b.offset;
     b.start = center - b.duration / 2;
     b.end = center + b.duration / 2;
+  }
+
+  // 块尾越过下一个时间点时，把下一个点 ripple 到块尾：尾对齐下一点头
+  function rippleBlockTail(b) {
+    let guard = 0;
+    while (guard++ < 40) {
+      const sorted = sortedBeats();
+      const next = sorted.find(x => x.pos >= b.end - 1e-6);
+      if (!next || Math.abs(next.pos - b.end) < 1e-6) break;
+      if (next.pos > b.end) break;
+      if (next.id === b.beatId) break;
+      moveBeat(next.id, b.end, 'ripple');
+    }
+  }
+
+  function setBlockSpanRipple(b, start, end) {
+    setBlockSpan(b, start, end);
+    rippleBlockTail(b);
+  }
+
+  function moveBlockToPlayhead(blockId) {
+    const b = blockById(blockId);
+    if (!b || state.playhead == null) return false;
+    const dur = Math.max(0.05, b.end - b.start);
+    setBlockSpanRipple(b, state.playhead, state.playhead + dur);
+    return true;
   }
 
   /* ---------------- 全局检索（资料库 / 事件块 / 文档 / 便签） ---------------- */
@@ -1562,6 +1867,7 @@ window.Store = (function () {
     init, load, mutate, mutateSilent, touch,
     undo, redo, canUndo, canRedo,
     select, selectedBlock, isBlockSelected, selectedBlockIds, selectedBlocks,
+    isBeatSelected, selectedBeatIds, selectedBeats,
     save: flushSave, exportJSON, importJSON,
     exportWorkspaceJSON, importWorkspaceJSON,
     workspace: () => state.workspace,
@@ -1574,8 +1880,11 @@ window.Store = (function () {
     lastBeatPos, maxBlockEnd, timelineExtent, sortedBlocks,
     blockColor,
     blockHasTag, allTags, filteredBlocks, setTrackTag,
-    setLayout, setLinkedMode, setMultiSelectMode,
-    blockAnchor, resyncBlocks, moveBeat, setBlockSpan, setBlockAnchor,
+    setLayout, setLinkedMode, setBeatMode, cycleBeatMode, setMultiSelectMode,
+    blockAnchor, resyncBlocks, moveBeat, rippleBeatBy, setBlockSpan, setBlockSpanRipple, moveBlockToPlayhead, setBlockAnchor,
+    evenAllBeats, evenBeatRange, scaleBeatRange, setBeatGap, MIN_GAP,
+    createBeatGroup, removeBeatGroup, setBeatGroupLock, beatGroupOf, moveBeatGroup, scaleBeatGroup,
+    setTrackTimeScale, setBeatDate, setTimelineDateMode,
     LIB_TEMPLATES, LIB_STATUSES, OUTLINE_TYPES, OUTLINE_COLORS,
     library, outline, libCategoryById, libEntryById, libEntryCategory,
     createLibCategory, renameLibCategory, deleteLibCategory,

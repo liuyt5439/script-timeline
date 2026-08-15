@@ -78,14 +78,8 @@ window.Timeline = (function () {
   }
 
   /* ---------------- 均分 / 插入 / 删除节点 ---------------- */
-  function evenDistribute(bs) {
-    bs.sort((a, b) => a.pos - b.pos);
-    bs.forEach((b, i) => { b.pos = i; });
-    Store.resyncBlocks();
-  }
-
   function evenBeats() {
-    Store.mutate('均分时间节点', () => evenDistribute(Store.beats()));
+    Store.mutate('全局均分时间节点', () => Store.evenAllBeats());
   }
 
   function insertBeatAfter(beatId) {
@@ -97,8 +91,10 @@ window.Timeline = (function () {
       const before = sorted[i];
       const after = sorted[i + 1] || null;
       const newPos = after ? (before.pos + after.pos) / 2 : before.pos + 1;
-      bs.push({ id: U.uid('b'), pos: newPos, label: '新节点' });
-      evenDistribute(bs);
+      const nb = { id: U.uid('b'), pos: newPos, label: '新节点' };
+      const actual = bs.findIndex(b => b.id === beatId);
+      bs.splice(actual + 1, 0, nb);
+      Store.evenAllBeats();
     });
   }
 
@@ -119,8 +115,9 @@ window.Timeline = (function () {
         : before ? before.pos + 1
         : after ? after.pos - 0.5
         : 0;
-      bs.push({ id: U.uid('b'), pos: newPos, label: '新节点' });
-      evenDistribute(bs);
+      const nb = { id: U.uid('b'), pos: newPos, label: '新节点' };
+      bs.splice(at, 0, nb);
+      Store.evenAllBeats();
     });
   }
 
@@ -130,7 +127,7 @@ window.Timeline = (function () {
     Store.mutate('删除时间节点', () => {
       const i = bs.findIndex(b => b.id === beatId);
       if (i >= 0) bs.splice(i, 1);
-      evenDistribute(bs);
+      Store.evenAllBeats();
     });
     if (Store.state.selection && Store.state.selection.id === beatId) Store.select(null);
   }
@@ -175,14 +172,16 @@ window.Timeline = (function () {
 
     const ppu = pxPerUnit();
     const extent = Store.timelineExtent();
+    const isCal = p.timeline.dateMode === 'calendar';
     const selBeat = Store.state.selection && Store.state.selection.type === 'beat' ? Store.state.selection.id : null;
 
-    const minorStep = pickStep(ppu);
+    const minorStep = isCal ? 1 : pickStep(ppu);
     for (let u = 0; u <= extent + 0.0001; u += minorStep) {
       const line = document.createElement('div');
-      line.className = 'ruler-bg minor';
+      const weekend = isCal && [5, 6].includes(Math.floor(u) % 7);
+      line.className = 'ruler-bg minor' + (weekend ? ' ruler-weekend' : '');
       line.style.left = (u * ppu) + 'px';
-      line.style.width = '1px';
+      line.style.width = (weekend ? minorStep * ppu : 1) + 'px';
       line.style.height = Math.round(RULER_H * 0.42) + 'px';
       ri.appendChild(line);
     }
@@ -197,15 +196,15 @@ window.Timeline = (function () {
       ri.appendChild(major);
 
       const m = document.createElement('div');
-      m.className = 'beat-marker' + (selBeat === b.id ? ' selected' : '');
+      m.className = 'beat-marker' + (Store.isBeatSelected(b.id) ? ' selected' : '');
       m.style.left = x + 'px';
       m.dataset.id = b.id;
       m.innerHTML = '<div class="beat-grabber"></div><div class="beat-tick"></div>';
 
       const label = document.createElement('input');
       label.className = 'beat-label';
-      label.value = b.label;
-      label.title = '点击编辑时间标签';
+      label.value = (isCal && b.date) ? b.date : b.label;
+      label.title = isCal ? '日期（节点设置面板可改）' : '点击编辑时间标签';
       label.spellcheck = false;
       label.addEventListener('focus', e => e.target.select());
       label.addEventListener('change', () => {
@@ -220,6 +219,8 @@ window.Timeline = (function () {
       bindBeat(m, b, false);
       ri.appendChild(m);
     });
+
+    renderGroupBands(ri, false);
   }
 
   /* 纵向：左侧竖向时间轴 */
@@ -231,13 +232,16 @@ window.Timeline = (function () {
 
     const ppu = pxPerUnit();
     const extent = Store.timelineExtent();
+    const isCal = p.timeline.dateMode === 'calendar';
     const selBeat = Store.state.selection && Store.state.selection.type === 'beat' ? Store.state.selection.id : null;
 
-    const minorStep = pickStep(ppu);
+    const minorStep = isCal ? 1 : pickStep(ppu);
     for (let u = 0; u <= extent + 0.0001; u += minorStep) {
       const line = document.createElement('div');
-      line.className = 'vaxis-line';
+      const weekend = isCal && [5, 6].includes(Math.floor(u) % 7);
+      line.className = 'vaxis-line' + (weekend ? ' vaxis-weekend' : '');
       line.style.top = (u * ppu) + 'px';
+      line.style.height = (weekend ? minorStep * ppu : 1) + 'px';
       vAxis.appendChild(line);
     }
 
@@ -245,15 +249,15 @@ window.Timeline = (function () {
     beats.forEach(b => {
       const y = b.pos * ppu;
       const m = document.createElement('div');
-      m.className = 'vbeat-marker' + (selBeat === b.id ? ' selected' : '');
+      m.className = 'vbeat-marker' + (Store.isBeatSelected(b.id) ? ' selected' : '');
       m.style.top = y + 'px';
       m.dataset.id = b.id;
       m.innerHTML = '<div class="vbeat-grabber"></div><div class="vbeat-tick"></div>';
 
       const label = document.createElement('input');
       label.className = 'vbeat-label';
-      label.value = b.label;
-      label.title = '点击编辑时间标签';
+      label.value = (isCal && b.date) ? b.date : b.label;
+      label.title = isCal ? '日期（节点设置面板可改）' : '点击编辑时间标签';
       label.spellcheck = false;
       label.addEventListener('focus', e => e.target.select());
       label.addEventListener('change', () => {
@@ -268,6 +272,137 @@ window.Timeline = (function () {
       bindBeat(m, b, true);
       vAxis.appendChild(m);
     });
+
+    renderGroupBands(vAxis, true);
+  }
+
+  /* ---------------- 时间点分组色带 ---------------- */
+  function renderGroupBands(container, vMode) {
+    const p = Store.state.project;
+    const ppu = pxPerUnit();
+    (p.timeline.beatGroups || []).forEach(g => {
+      const members = p.timeline.beats.filter(b => b.groupId === g.id).sort((a, b) => a.pos - b.pos);
+      if (members.length < 2) return;
+      const first = members[0], last = members[members.length - 1];
+      const band = document.createElement('div');
+      band.className = 'beat-group-band' + (g.locked ? ' locked' : '') + (vMode ? ' vbeat-group-band' : '');
+      if (vMode) {
+        band.style.top = (first.pos * ppu) + 'px';
+        band.style.height = ((last.pos - first.pos) * ppu) + 'px';
+      } else {
+        band.style.left = (first.pos * ppu) + 'px';
+        band.style.width = ((last.pos - first.pos) * ppu) + 'px';
+      }
+      band.style.borderColor = g.color;
+      band.innerHTML = '<span class="bgb-label">' + U.escapeHtml(g.name) + (g.locked ? ' 🔒' : '') + '</span>';
+      band.addEventListener('dblclick', e => {
+        e.stopPropagation();
+        const v = prompt('组内拉伸比例（1 = 不变，1.5 = 放大 50%）：', '1');
+        if (v == null) return;
+        const f = parseFloat(v);
+        if (U.isNum(f)) Store.mutate('拉伸节点分组', () => Store.scaleBeatGroup(g.id, f));
+      });
+      band.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
+        e.preventDefault();
+        e.stopPropagation();
+        const sx = vMode ? e.clientY : e.clientX;
+        const start = first.pos;
+        const move = ev => {
+          const d = ((vMode ? ev.clientY : ev.clientX) - sx) / ppu;
+          band.style.opacity = '.6';
+          // 预览：组整体平移 = 修改组前 gap
+          band.style[vMode ? 'top' : 'left'] = ((start + d) * ppu) + 'px';
+        };
+        const up = ev => {
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('mouseup', up);
+          const d = ((vMode ? ev.clientY : ev.clientX) - sx) / ppu;
+          Store.mutate('平移节点分组', () => Store.moveBeatGroup(g.id, d));
+        };
+        document.addEventListener('mousemove', move);
+        document.addEventListener('mouseup', up);
+      });
+      band.addEventListener('contextmenu', e => {
+        e.preventDefault();
+        e.stopPropagation();
+        U.showMenu(e.clientX, e.clientY, [
+          { label: g.locked ? '解锁分组' : '锁定分组', action: () => Store.mutate('设置分组锁定', () => Store.setBeatGroupLock(g.id, !g.locked)) },
+          { label: '组内拉伸…', action: () => {
+            const v = prompt('组内拉伸比例：', '1');
+            if (v != null && U.isNum(parseFloat(v))) Store.mutate('拉伸节点分组', () => Store.scaleBeatGroup(g.id, parseFloat(v)));
+          } },
+          { sep: true },
+          { label: '解散分组', danger: true, action: () => Store.mutate('解散节点分组', () => Store.removeBeatGroup(g.id)) },
+        ]);
+      });
+      container.appendChild(band);
+    });
+  }
+
+  /* ---------------- 拖动数值气泡 / 节点设置面板 ---------------- */
+  function showDragBubble(ev, np, startPos, idx, mode) {
+    const el = $('#tl-drag-bubble');
+    if (!el) return;
+    const modeName = mode === 'ripple' ? '波纹（后续跟随）' : mode === 'linked' ? '联动' : '独立';
+    el.textContent = '位置 ' + np.toFixed(2) + ' · Δ' + (np - startPos >= 0 ? '+' : '') + (np - startPos).toFixed(2) + ' · ' + modeName;
+    el.hidden = false;
+    el.style.left = U.clamp(ev.clientX + 14, 4, window.innerWidth - 240) + 'px';
+    el.style.top = U.clamp(ev.clientY - 34, 4, window.innerHeight - 40) + 'px';
+  }
+  function hideDragBubble() {
+    const el = $('#tl-drag-bubble');
+    if (el) el.hidden = true;
+  }
+
+  let inspectorBeatId = null;
+  function openBeatInspector(beat, vMode, markerEl) {
+    inspectorBeatId = beat.id;
+    const panel = $('#beat-inspector');
+    const sorted = Store.beats().slice().sort((a, b) => a.pos - b.pos);
+    const i = sorted.findIndex(x => x.id === beat.id);
+    const prev = i > 0 ? sorted[i - 1] : null;
+    const next = i < sorted.length - 1 ? sorted[i + 1] : null;
+    $('#bi-label').value = beat.label || '';
+    $('#bi-date').value = beat.date || '';
+    $('#bi-prev').value = prev ? (beat.pos - prev.pos).toFixed(2) : '';
+    $('#bi-prev').disabled = !prev;
+    $('#bi-next').value = next ? (next.pos - beat.pos).toFixed(2) : '';
+    $('#bi-next').disabled = !next;
+    const g = Store.beatGroupOf(beat);
+    $('#bi-lock').checked = !!(g && g.locked);
+    $('#bi-lock').disabled = !g;
+    panel.hidden = false;
+    const r = markerEl.getBoundingClientRect();
+    panel.style.left = U.clamp(r.right + 12, 4, window.innerWidth - 280) + 'px';
+    panel.style.top = U.clamp(r.top, 4, window.innerHeight - 300) + 'px';
+  }
+  function applyBeatInspector() {
+    if (!inspectorBeatId) return;
+    const beat = Store.beatById(inspectorBeatId);
+    if (!beat) return;
+    Store.mutate('节点设置', () => {
+      const label = $('#bi-label').value.trim();
+      if (label) beat.label = label;
+      const date = $('#bi-date').value.trim();
+      if (date !== beat.date) Store.setBeatDate(beat.id, date);
+      const prevVal = parseFloat($('#bi-prev').value);
+      if (U.isNum(prevVal)) {
+        const sorted = Store.beats().slice().sort((a, b) => a.pos - b.pos);
+        const i = sorted.findIndex(x => x.id === beat.id);
+        if (i > 0) Store.setBeatGap(sorted[i - 1].id, prevVal);
+      }
+      const nextVal = parseFloat($('#bi-next').value);
+      if (U.isNum(nextVal)) Store.setBeatGap(beat.id, nextVal);
+      const g = Store.beatGroupOf(beat);
+      if (g && $('#bi-lock').checked !== g.locked) Store.setBeatGroupLock(g.id, $('#bi-lock').checked);
+    });
+    $('#beat-inspector').hidden = true;
+    inspectorBeatId = null;
+  }
+  function closeBeatInspector() {
+    $('#beat-inspector').hidden = true;
+    inspectorBeatId = null;
   }
 
   /* ---------------- 节点交互（横纵通用） ---------------- */
@@ -277,48 +412,112 @@ window.Timeline = (function () {
     grab.addEventListener('mousedown', e => {
       e.preventDefault();
       e.stopPropagation();
-      Store.select({ type: 'beat', id: beat.id });
-      const beats = Store.beats().slice().sort((a, b) => a.pos - b.pos);
-      const i = beats.indexOf(beat);
-      const lo = i > 0 ? beats[i - 1].pos + 0.06 : -Infinity;
-      const hi = i < beats.length - 1 ? beats[i + 1].pos - 0.06 : Infinity;
+      const g = Store.beatGroupOf(beat);
+      if (g && g.locked) { U.toast('分组「' + g.name + '」已锁定', 'err'); return; }
+      const additiveDown = e.ctrlKey || e.metaKey || e.shiftKey;
+      if (!additiveDown) Store.select({ type: 'beat', id: beat.id }, Store.isBeatSelected(beat.id) ? { keepSet: true } : null);
+      const sorted = Store.beats().slice().sort((a, b) => a.pos - b.pos);
+      const i = sorted.findIndex(x => x.id === beat.id);
+      const mode = Store.state.beatMode;
+      const minGap = Store.MIN_GAP || 0.06;
+      const lo = i > 0 ? sorted[i - 1].pos + minGap : (mode === 'ripple' ? beat.pos : -Infinity);
+      const hi = (mode === 'linked' && i < sorted.length - 1) ? sorted[i + 1].pos - minGap : Infinity;
       const startPos = beat.pos;
+      const origPos = sorted.map(x => x.pos);
       const ppu = pxPerUnit();
-      // 拖时间点 = 整体移动：它「标注」的事件块一起走，节点永不跨越相邻节点
       let moved = false;
       const move = ev => {
         const du = geom.clientDelta(ev, geom.clientPos(e)) / ppu;
         const np = U.clamp(startPos + du, lo, hi);
         m.style[vMode ? 'top' : 'left'] = (np * ppu) + 'px';
+        // ripple：被拖点及之后所有点整体平移（预览）
+        if (mode === 'ripple') {
+          for (let k = i; k < sorted.length; k++) {
+            const mk = U.$(vMode ? '.vbeat-marker[data-id="' + sorted[k].id + '"]' : '.beat-marker[data-id="' + sorted[k].id + '"]');
+            if (mk) mk.style[vMode ? 'top' : 'left'] = ((origPos[k] + (np - startPos)) * ppu) + 'px';
+          }
+        }
+        showDragBubble(ev, np, startPos, i, mode);
         moved = true;
         ev.preventDefault();
       };
       const up = ev => {
         document.removeEventListener('mousemove', move);
         document.removeEventListener('mouseup', up);
+        hideDragBubble();
         if (moved) {
           const target = startPos + geom.clientDelta(ev, geom.clientPos(e)) / ppu;
-          Store.mutate('移动时间点', () => Store.moveBeat(beat.id, target));
+          Store.mutate('移动时间点', () => Store.moveBeat(beat.id, target, mode));
         }
       };
       document.addEventListener('mousemove', move);
       document.addEventListener('mouseup', up);
     });
 
+    grab.addEventListener('dblclick', e => {
+      e.preventDefault();
+      e.stopPropagation();
+      openBeatInspector(beat, vMode, m);
+    });
+
     m.addEventListener('click', e => {
       if (e.target.classList.contains('beat-label') || e.target.classList.contains('vbeat-label')) return;
-      Store.select({ type: 'beat', id: beat.id });
+      const additive = e.ctrlKey || e.metaKey || e.shiftKey;
+      Store.select({ type: 'beat', id: beat.id }, additive ? { additive: true } : null);
       e.stopPropagation();
     });
 
     m.addEventListener('contextmenu', e => {
       e.preventDefault();
       e.stopPropagation();
-      Store.select({ type: 'beat', id: beat.id });
+      if (!Store.isBeatSelected(beat.id)) Store.select({ type: 'beat', id: beat.id });
+      const selBeats = Store.selectedBeats().sort((a, b) => a.pos - b.pos);
       U.showMenu(e.clientX, e.clientY, [
         { label: '在此节点后插入时间节点（自动均分）', action: () => insertBeatAfter(beat.id) },
         { label: '播放头移动到这里', action: () => setPlayhead(beat.pos) },
         { label: '重命名', action: () => { const inp = m.querySelector(vMode ? '.vbeat-label' : '.beat-label'); inp.focus(); inp.select(); } },
+        { label: '设置日期…', action: () => {
+          const v = prompt('日期（YYYY-MM-DD，留空清除）：', beat.date || '');
+          if (v == null) return;
+          Store.mutate('设置节点日期', () => Store.setBeatDate(beat.id, v.trim()));
+        } },
+        ...(selBeats.length >= 2 ? [
+          { label: '把所选节点建为分组…', action: () => {
+            const name = prompt('分组名称：', '新分组');
+            if (!name || !name.trim()) return;
+            Store.mutate('新建节点分组', () => Store.createBeatGroup(name.trim(), '#8fc4ff', selBeats.map(b => b.id)));
+          } },
+        ] : []),
+        ...(beat.groupId ? [
+          { label: (Store.beatGroupOf(beat) || {}).locked ? '解锁所在分组' : '锁定所在分组', action: () => {
+            const g = Store.beatGroupOf(beat);
+            if (g) Store.mutate('设置分组锁定', () => Store.setBeatGroupLock(g.id, !g.locked));
+          } },
+          { label: '解散所在分组', danger: true, action: () => {
+            const g = Store.beatGroupOf(beat);
+            if (g) Store.mutate('解散节点分组', () => Store.removeBeatGroup(g.id));
+          } },
+        ] : []),
+        { sep: true },
+        ...(selBeats.length >= 2 ? [
+          { label: '均分所选节点区间', action: () => Store.mutate('均分所选节点区间', () => Store.evenBeatRange(selBeats[0].id, selBeats[selBeats.length - 1].id)) },
+          { label: '按比例均分所选区间…', action: () => {
+            const v = prompt('输入权重（如 1:2:3，与所选区间内段数对应）：', '1:1');
+            if (v == null) return;
+            const ws = v.split(/[:：,，]/).map(s => parseFloat(s.trim())).filter(U.isNum);
+            if (!ws.length) { U.toast('权重无效', 'err'); return; }
+            Store.mutate('按比例均分节点区间', () => Store.scaleBeatRange(selBeats[0].id, selBeats[selBeats.length - 1].id, ws));
+          } },
+        ] : []),
+        { label: '设置与下一节点间距…', action: () => {
+          const cur = Store.selectedBeats().sort((a, b) => a.pos - b.pos)[0];
+          const next = Store.beats().filter(x => x.pos > cur.pos).sort((a, b) => a.pos - b.pos)[0];
+          if (!next) { U.toast('这是最后一个节点', 'err'); return; }
+          const v = prompt('与「' + next.label + '」的间距（当前 ' + (next.pos - cur.pos).toFixed(2) + '）：', (next.pos - cur.pos).toFixed(2));
+          if (v == null) return;
+          const g = parseFloat(v);
+          if (U.isNum(g)) Store.mutate('设置节点间距', () => Store.setBeatGap(cur.id, g));
+        } },
         { sep: true },
         { label: '均分所有节点', action: evenBeats },
         { label: '删除此节点', danger: true, action: () => deleteBeat(beat.id) },
@@ -473,12 +672,30 @@ window.Timeline = (function () {
     $('#tl-fit').addEventListener('click', fit);
     $('#tl-add-beat').addEventListener('click', insertBeatSmart);
     $('#tl-even-beats').addEventListener('click', evenBeats);
+    const evenSel = $('#tl-even-selected');
+    if (evenSel) evenSel.addEventListener('click', () => {
+      const bs = Store.selectedBeats().sort((a, b) => a.pos - b.pos);
+      if (bs.length < 2) { U.toast('请先 Ctrl/Shift 多选至少两个时间节点', 'err'); return; }
+      Store.mutate('均分所选节点区间', () => Store.evenBeatRange(bs[0].id, bs[bs.length - 1].id));
+      U.toast('已均分所选节点区间', 'ok');
+    });
     $('#tl-goto-playhead').addEventListener('click', () => {
       if (Store.state.playhead != null) {
         ensureVisible(Store.state.playhead, 60);
       } else {
         U.toast('还没有播放头：点击时间轴标尺放置播放头');
       }
+    });
+    const biApply = $('#bi-apply'), biCancel = $('#bi-cancel'), biClose = $('#beat-inspector-close');
+    if (biApply) biApply.addEventListener('click', applyBeatInspector);
+    if (biCancel) biCancel.addEventListener('click', closeBeatInspector);
+    if (biClose) biClose.addEventListener('click', closeBeatInspector);
+    const calBtn = $('#tl-calendar');
+    if (calBtn) calBtn.addEventListener('click', () => {
+      const f = Store.activeFile();
+      const next = f.timeline.dateMode === 'calendar' ? 'abstract' : 'calendar';
+      Store.mutate('切换时间模式', () => Store.setTimelineDateMode(next));
+      U.toast(next === 'calendar' ? '日历日期模式：双击节点手柄设置日期' : '抽象节拍模式', 'ok');
     });
   }
 

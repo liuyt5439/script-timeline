@@ -437,3 +437,58 @@
   left: 0; right: 0; top: auto; bottom: 0;
   width: auto; height: 7px; cursor: ns-resize;
 }
+
+/* ---------------- 拖动数值气泡 / 节点设置面板 ---------------- */
+#tl-drag-bubble {
+  position: fixed; z-index: 80; pointer-events: none;
+  background: rgba(16,18,24,.95); color: #e8e8ea;
+  border: 1px solid var(--accent); border-radius: 6px;
+  padding: 3px 8px; font-size: 11px; font-family: var(--mono);
+  box-shadow: 0 6px 18px rgba(0,0,0,.5); white-space: nowrap;
+}
+#beat-inspector {
+  position: fixed; z-index: 81; width: 260px;
+  background: var(--bg-2); border: 1px solid var(--border-light);
+  border-radius: 10px; box-shadow: var(--shadow); padding: 10px;
+}
+#beat-inspector .bi-head {
+  display: flex; justify-content: space-between; align-items: center;
+  font-size: 12.5px; margin-bottom: 8px;
+}
+#beat-inspector .bi-body { display: flex; flex-direction: column; gap: 6px; }
+#beat-inspector label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-dim); }
+#beat-inspector input {
+  background: var(--bg-3); border: 1px solid var(--border-light); color: var(--text);
+  border-radius: 5px; padding: 4px 7px; font-size: 12px;
+}
+#beat-inspector .bi-actions { display: flex; gap: 6px; justify-content: flex-end; margin-top: 8px; }
+
+/* ---------------- 时间点分组色带 ---------------- */
+.beat-group-band {
+  position: absolute; left: 0; top: 0; height: 14px; z-index: 1;
+  border-bottom: 3px solid; cursor: grab; opacity: .85; border-radius: 0 0 4px 4px;
+}
+.beat-group-band:hover { opacity: 1; }
+.beat-group-band.locked { opacity: .5; cursor: not-allowed; }
+.beat-group-band .bgb-label {
+  position: absolute; left: 4px; top: 1px; font-size: 10px; color: #fff;
+  text-shadow: 0 1px 2px #000; white-space: nowrap;
+}
+#tl-vaxis .vbeat-group-band {
+  position: absolute; left: 0; top: 0; width: 14px; border-right: 3px solid;
+  cursor: grab; opacity: .85; z-index: 1;
+}
+#tl-vaxis .vbeat-group-band .bgb-label {
+  position: absolute; left: 2px; top: 4px; font-size: 10px; color: #fff;
+  writing-mode: vertical-rl; text-shadow: 0 1px 2px #000;
+}
+
+/* ---------------- 日历模式 ---------------- */
+.ruler-weekend { background: rgba(245,158,11,.07); }
+.vaxis-weekend { background: rgba(245,158,11,.07); }
+
+/* ---------------- 轨道独立比例 ---------------- */
+.track-scale-badge {
+  font-size: 10px; color: #8fc4ff; background: rgba(79,140,255,.14);
+  padding: 0 6px; border-radius: 10px;
+}
