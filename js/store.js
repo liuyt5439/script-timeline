@@ -125,6 +125,24 @@ window.Store = (function () {
     return ol;
   }
 
+  /* ---------------- 密室逃脱引擎（escape engine）数据 ---------------- */
+  // 文件对象上的 engine 字段决定当前文件由哪个“工具箱”接管：
+  //   'timeline'（默认）→ 时间轴/大纲/资料库/文档/便签
+  //   'escape'             → 密室逃脱：试玩 / 谜题设计 / 数据
+  // 同一工作区、同一界面内共存，切换文件即切换引擎（类似 MATLAB 的 toolbox）。
+  function normalizeEscape(es) {
+    if (!es || typeof es !== 'object') es = {};
+    es.version = 1;
+    es.meta = Object.assign({ room: '', title: '未命名谜题', subtitle: '' }, es.meta || {});
+    es.bg = es.bg || '书房';
+    es.vars = (es.vars && typeof es.vars === 'object') ? es.vars : {};
+    es.menus = Array.isArray(es.menus) ? es.menus : [];
+    es.puzzle = es.puzzle || null;
+    es.popup = es.popup || null;
+    es.ending = es.ending || null;
+    return es;
+  }
+
   /* ---------------- 示例项目 ---------------- */
   function sampleProject() {
     const now = new Date().toISOString();
@@ -190,9 +208,11 @@ window.Store = (function () {
     d.document = d.document || {};
     d.document.html = d.document.html || '';
     d.notes = Array.isArray(d.notes) ? d.notes : [];
+    d.engine = d.engine === 'escape' ? 'escape' : 'timeline';
+    d.escape = d.engine === 'escape' ? normalizeEscape(d.escape) : null;
     // 每条剧情线可单独调整“每道”的宽/高（横向=行高，纵向=列宽）
     d.tracks.forEach(t => {
-      if (!U.isNum(t.laneH) || t.laneH < 30) t.laneH = 52;
+      if (!U.isNum(t.laneH) || t.laneH < 30) t.laneH = 68;
       if (!U.isNum(t.laneW) || t.laneW < 100) t.laneW = 170;
     });
     d.blocks.forEach(b => {
@@ -348,6 +368,8 @@ window.Store = (function () {
       tracks: [], blocks: [], links: [],
       document: { html: '' },
       notes: [],
+      engine: 'timeline',
+      escape: null,
     };
   }
 
@@ -487,6 +509,9 @@ window.Store = (function () {
         f.name = f.name || '未命名文件';
         f.folderId = f.folderId || null;
         f.tags = Array.isArray(f.tags) ? f.tags : [];
+        // 只在显式声明 escape 时接管；缺失/其它值一律走时间轴引擎（不修改原数据）
+        if (f.engine === 'escape') f.escape = normalizeEscape(f.escape);
+        else if ('escape' in f) f.escape = null;
       });
       if (!p.files.length) p.files.push(emptyFile('新剧本'));
     });
@@ -516,6 +541,7 @@ window.Store = (function () {
   }
 
   const activeFile = () => state.project;
+  const engineOf = f => (f && f.engine === 'escape') ? 'escape' : 'timeline';
 
   // 切换到某个文件（state.project 将指向该文件对象）
   function setActiveFile(fileId, projectId) {
@@ -598,6 +624,21 @@ window.Store = (function () {
     if (!p) return null;
     const f = emptyFile(name);
     f.folderId = folderId || null;
+    p.files.push(f);
+    setActiveFile(f.id, p.id);
+    wsTouch();
+    return f;
+  }
+
+  // 新建一个「密室逃脱」引擎文件（同一工作区内与时间轴文件并列）
+  function createEscapeFile(projectId, name, folderId, escapeData) {
+    const p = state.workspace.projects.find(x => x.id === projectId);
+    if (!p) return null;
+    const f = emptyFile(name);
+    f.folderId = folderId || null;
+    f.engine = 'escape';
+    f.escape = normalizeEscape(escapeData || { meta: { room: '', title: name || '未命名谜题' } });
+    f.tags = ['谜题'];
     p.files.push(f);
     setActiveFile(f.id, p.id);
     wsTouch();
@@ -940,6 +981,8 @@ window.Store = (function () {
       links: f.links,
       document: f.document,
       notes: f.notes,
+      engine: f.engine || 'timeline',
+      escape: f.escape || null,
     };
     return JSON.stringify(obj, null, 2);
   }
@@ -1064,6 +1107,9 @@ window.Store = (function () {
     if (((bf.document || {}).html || '') !== ((f.document || {}).html || '')) {
       out.document = { old: (bf.document || {}).html || '', new: (f.document || {}).html || '' };
     }
+    if (JSON.stringify(bf.escape || null) !== JSON.stringify(f.escape || null)) {
+      out.escape = { old: JSON.stringify(bf.escape || null), new: JSON.stringify(f.escape || null) };
+    }
     if (JSON.stringify(cleanMeta(bf.meta)) !== JSON.stringify(cleanMeta(f.meta))) {
       out.meta = { old: cleanMeta(bf.meta), new: cleanMeta(f.meta) };
     }
@@ -1084,7 +1130,7 @@ window.Store = (function () {
         return;
       }
       const d = diffFile(bf, f);
-      if (['beats', 'tracks', 'blocks', 'links', 'notes', 'document', 'meta'].some(k => d[k])) files[f.id] = d;
+      if (['beats', 'tracks', 'blocks', 'links', 'notes', 'document', 'escape', 'meta'].some(k => d[k])) files[f.id] = d;
     });
     (bl.files || []).forEach(bf => {
       if (!(ap.files || []).some(x => x.id === bf.id)) files[bf.id] = { id: bf.id, name: bf.name, removed: true };
@@ -1210,6 +1256,15 @@ window.Store = (function () {
         }
         f.document.html = fd.document.new;
         report.applied.push('更新文档「' + (fd.name || fid) + '」');
+      }
+      if (fd.escape) {
+        const cur = JSON.stringify(f.escape || null);
+        if (cur !== fd.escape.old) {
+          report.conflicts.push('谜题「' + (fd.name || fid) + '」本地内容与修改包基线不一致，已用导入内容覆盖');
+        }
+        f.escape = normalizeEscape(JSON.parse(fd.escape.new));
+        f.engine = 'escape';
+        report.applied.push('更新谜题「' + (fd.name || fid) + '」');
       }
       if (fd.meta) f.meta = Object.assign({}, f.meta || {}, fd.meta.new);
     });
@@ -1374,11 +1429,22 @@ window.Store = (function () {
     const dur = Math.max(0.05, end - start);
     const center = start + dur / 2;
     const beats = sortedBeats();
+    // 优先锚定「在块之前的最近时间点」：块跟随它前面的时间点，而不是后面的
     let best = beats[0] || null, bestD = Infinity;
     beats.forEach(be => {
-      const d = Math.abs(be.pos - center);
-      if (d < bestD) { bestD = d; best = be; }
+      if (be.pos <= center + 1e-6) {
+        const d = center - be.pos;
+        if (d < bestD) { bestD = d; best = be; }
+      }
     });
+    if (!best) {
+      best = beats[0] || null;
+      bestD = Infinity;
+      beats.forEach(be => {
+        const d = Math.abs(be.pos - center);
+        if (d < bestD) { bestD = d; best = be; }
+      });
+    }
     b.beatId = best ? best.id : b.beatId;
     b.offset = best ? center - best.pos : 0;
     b.duration = dur;
@@ -1402,7 +1468,7 @@ window.Store = (function () {
   /* ---------------- 全局检索（资料库 / 事件块 / 文档 / 便签） ---------------- */
   function searchProject(q) {
     q = (q || '').trim().toLowerCase();
-    const res = { entries: [], blocks: [], documents: [], notes: [] };
+    const res = { entries: [], blocks: [], documents: [], notes: [], escapes: [] };
     const ap = activeProject();
     if (!q || !ap) return res;
 
@@ -1421,6 +1487,7 @@ window.Store = (function () {
         }
       });
       if (f.document && hit(U.stripHtml(f.document.html))) res.documents.push({ file: f });
+      if (f.escape && hit(f.name, f.escape.meta.title, f.escape.meta.room, JSON.stringify(f.escape))) res.escapes.push({ file: f });
       (f.notes || []).forEach(n => {
         if (hit(U.stripHtml(n.html))) res.notes.push({ file: f, note: n });
       });
@@ -1446,10 +1513,10 @@ window.Store = (function () {
     save: flushSave, exportJSON, importJSON,
     exportWorkspaceJSON, importWorkspaceJSON,
     workspace: () => state.workspace,
-    activeProject, activeFile, setActiveFile, setWorkspace,
+    activeProject, activeFile, engineOf, setActiveFile, setWorkspace,
     createProject, renameProject, deleteProject,
     createFolder, renameFolder, deleteFolder,
-    createFile, renameFile, deleteFile, setFileTags, allFileTags,
+    createFile, createEscapeFile, renameFile, deleteFile, setFileTags, allFileTags,
     beats, tracks, blocks, links,
     trackOf, blockById, beatById, linkById,
     lastBeatPos, maxBlockEnd, timelineExtent, sortedBlocks,
@@ -1466,6 +1533,7 @@ window.Store = (function () {
     createOutlineNode, deleteOutlineNode, moveOutlineNode, setOutlineColor,
     mutateLib, mutateLibSilent,
     exportProjectJSON, searchProject,
+    normalizeEscape,
     resetSessionBaseline, sessionBaselineAt,
     exportChangePackageJSON, applyChangePackage, applyChangePackageFromText,
     on, emit,

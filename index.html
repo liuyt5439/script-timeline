@@ -11,17 +11,21 @@
 <link rel="stylesheet" href="css/projects.css"/>
 <link rel="stylesheet" href="css/library.css"/>
 <link rel="stylesheet" href="css/outline.css"/>
+  <link rel="stylesheet" href="css/escape.css"/>
 </head>
 <body>
 
 <header id="topbar">
   <div class="brand"><span class="logo">🎬</span><span class="brand-name">剧本时间轴</span></div>
   <nav id="tabs">
-    <button class="tab-btn active" data-tab="timeline">时间轴</button>
-    <button class="tab-btn" data-tab="outline">大纲</button>
-    <button class="tab-btn" data-tab="library">资料库</button>
-    <button class="tab-btn" data-tab="document">文档</button>
-    <button class="tab-btn" data-tab="notes">便签</button>
+    <button class="tab-btn active" data-tab="timeline" data-engine="timeline">时间轴</button>
+    <button class="tab-btn" data-tab="outline" data-engine="timeline">大纲</button>
+    <button class="tab-btn" data-tab="library" data-engine="timeline">资料库</button>
+    <button class="tab-btn" data-tab="document" data-engine="timeline">文档</button>
+    <button class="tab-btn" data-tab="notes" data-engine="timeline">便签</button>
+    <button class="tab-btn" data-tab="escape-play" data-engine="escape" hidden>▶ 试玩</button>
+    <button class="tab-btn" data-tab="escape-design" data-engine="escape" hidden>🧩 谜题设计</button>
+    <button class="tab-btn" data-tab="escape-source" data-engine="escape" hidden>📝 数据</button>
   </nav>
   <div class="top-actions">
     <button id="btn-undo" class="icon-btn" title="撤销 Ctrl+Z">↶</button>
@@ -66,7 +70,7 @@
 
   <div id="main-area">
   <!-- ============ 时间轴 ============ -->
-  <section id="tab-timeline" class="tab active">
+  <section id="tab-timeline" class="tab active" data-engine="timeline">
     <div id="tl-toolbar" class="panel-toolbar">
       <button id="tl-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
       <span class="sep"></span>
@@ -132,7 +136,7 @@
   </section>
 
   <!-- ============ 大纲 ============ -->
-  <section id="tab-outline" class="tab">
+  <section id="tab-outline" class="tab" data-engine="timeline">
     <div id="out-toolbar" class="panel-toolbar">
       <button id="out-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
       <span class="sep"></span>
@@ -163,7 +167,7 @@
   </section>
 
   <!-- ============ 资料库 ============ -->
-  <section id="tab-library" class="tab">
+  <section id="tab-library" class="tab" data-engine="timeline">
     <div id="lib-toolbar" class="panel-toolbar">
       <button id="lib-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
       <span class="sep"></span>
@@ -185,13 +189,13 @@
   </section>
 
   <!-- ============ 文档 ============ -->
-  <section id="tab-document" class="tab">
+  <section id="tab-document" class="tab" data-engine="timeline">
     <div id="doc-toolbar" class="panel-toolbar"></div>
     <div id="doc-scroll"><div id="doc-page" contenteditable="true" spellcheck="false"></div></div>
   </section>
 
   <!-- ============ 便签 ============ -->
-  <section id="tab-notes" class="tab">
+  <section id="tab-notes" class="tab" data-engine="timeline">
     <div id="notes-toolbar" class="panel-toolbar">
       <button id="notes-add">＋ 新建便签</button>
       <span class="sep"></span>
@@ -203,6 +207,98 @@
       <span id="notes-hint">拖动便签标题栏移动 · 点击选中 · 双击标题栏换色 · 内容可直接编辑</span>
     </div>
     <div id="notes-board"></div>
+  </section>
+
+  <!-- ============ 密室逃脱引擎：试玩 ============ -->
+  <section id="tab-escape-play" class="tab" data-engine="escape">
+    <div id="esc-play-toolbar" class="panel-toolbar">
+      <button id="esc-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
+      <span class="sep"></span>
+      <span class="grp-label">谜题</span>
+      <span id="esc-room-label" class="esc-room-label">—</span>
+      <span class="sep"></span>
+      <button id="esc-restart" title="从本谜题开头重新开始">↺ 重开</button>
+      <button id="esc-save" title="保存试玩进度">💾 存档</button>
+      <button id="esc-load" title="读取本谜题存档">📂 读档</button>
+      <button id="esc-vars" title="显示 / 隐藏后台标记与计数器">📊 状态</button>
+      <span class="spacer"></span>
+      <span id="esc-phase-label" class="dim">调查 → 分析 → 解谜</span>
+    </div>
+    <div id="esc-play-body">
+      <div id="esc-stage">
+        <div id="esc-bg"></div>
+        <div id="esc-shade"></div>
+        <div id="esc-state-panel" hidden></div>
+        <div id="esc-output" class="esc-card" hidden></div>
+        <div id="esc-menu-box" class="esc-card" hidden>
+          <div id="esc-menu-title"></div>
+          <div id="esc-menu-items"></div>
+        </div>
+        <div id="esc-puzzle" class="esc-card" hidden>
+          <div id="esc-puzzle-title"></div>
+          <div id="esc-puzzle-body"></div>
+          <div id="esc-puzzle-actions"></div>
+        </div>
+        <div id="esc-popup" hidden>
+          <div class="esc-popup-card">
+            <div id="esc-popup-tag" class="esc-popup-tag"></div>
+            <div id="esc-popup-text"></div>
+            <div id="esc-popup-actions"></div>
+          </div>
+        </div>
+        <div id="esc-end" hidden></div>
+      </div>
+    </div>
+    <div id="esc-play-status">
+      <span id="esc-hint">选项即菜单：数字选择 · 已查过会标注 · 条件满足时选项静默出现</span>
+    </div>
+  </section>
+
+  <!-- ============ 密室逃脱引擎：谜题设计 ============ -->
+  <section id="tab-escape-design" class="tab" data-engine="escape">
+    <div id="esc-design-toolbar" class="panel-toolbar">
+      <button id="esc-design-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
+      <span class="sep"></span>
+      <span class="grp-label">结构</span>
+      <button id="esc-add-menu" title="新增一个菜单（调查子菜单 / 分析菜单）">＋ 菜单</button>
+      <button id="esc-add-item" title="在当前菜单中新增选项">＋ 选项</button>
+      <button id="esc-duplicate-item" title="复制选中选项">⧉ 复制</button>
+      <button id="esc-delete-item" title="删除选中选项">🗑 删除</button>
+      <span class="sep"></span>
+      <button id="esc-validate" title="校验谜题数据">✓ 校验</button>
+      <span class="spacer"></span>
+      <span id="esc-design-status" class="dim">加载中…</span>
+    </div>
+    <div id="esc-design-body">
+      <aside id="esc-menu-list">
+        <div id="esc-rules"></div>
+        <div id="esc-menu-tree"></div>
+      </aside>
+      <div id="esc-menu-detail">
+        <div id="esc-menu-detail-head"></div>
+        <div id="esc-menu-items-table"></div>
+        <div id="esc-item-editor" hidden>
+          <div id="esc-item-editor-head"></div>
+          <div id="esc-item-editor-body"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ============ 密室逃脱引擎：数据 ============ -->
+  <section id="tab-escape-source" class="tab" data-engine="escape">
+    <div id="esc-source-toolbar" class="panel-toolbar">
+      <button id="esc-source-toggle-project" title="显示 / 隐藏项目面板">☰ 项目</button>
+      <span class="sep"></span>
+      <button id="esc-source-validate" title="解析并校验 JSON 数据">✓ 校验并应用</button>
+      <button id="esc-source-export" title="导出谜题数据 JSON">⬇ 导出</button>
+      <span class="sep"></span>
+      <span id="esc-source-hint" class="dim">纯 JSON 数据：菜单 / 选项 / 条件 / 输出文本。设计台和试玩都读取同一份数据。</span>
+    </div>
+    <div id="esc-source-body">
+      <textarea id="esc-source" spellcheck="false"></textarea>
+      <div id="esc-errors"></div>
+    </div>
   </section>
   </div>
 </main>
@@ -239,6 +335,7 @@
         <label>标注时间点 <select id="f-beat" title="这个事件块标注在哪个时间点上；拖动时间点（或块）时它会跟着一起走"></select></label>
         <label>开始 <input id="f-start" type="number" step="0.1" min="0"/></label>
         <label>结束 <input id="f-end" type="number" step="0.1" min="0"/></label>
+        <label>块高 <input id="f-bh" type="number" min="30" max="160" step="2" placeholder="默认" title="事件块高度（像素），留空用默认"></label>
       </div>
       <div id="modal-tags">
         <label>标签（角色 / 重要物品 / 关键词，可添加多个，用于「🏷️ 标签」追踪专属时间线）
@@ -292,6 +389,7 @@
 <script src="js/flow.js"></script>
 <script src="js/notes.js"></script>
 <script src="js/outline.js"></script>
+<script src="js/escape.js"></script>
 <script src="js/projects.js"></script>
 <script src="js/app.js"></script>
 </body>

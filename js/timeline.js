@@ -12,7 +12,7 @@ window.Timeline = (function () {
   const SIDEBAR_W = 224;   // 侧栏宽度（横向=剧情线栏；纵向=时间轴栏）
   const RULER_H = 62;      // 横向模式标尺高度
   const HEADER_H = 52;     // 纵向模式剧情线表头高度
-  const LANE_H = 52;       // 横向模式每道高度
+  const LANE_H = 68;       // 横向模式每道高度（默认，可逐线调整）
   const LANE_W = 170;      // 纵向模式每道宽度
   const BASE_PX = 110;
   const MIN_ZOOM = 0.15;

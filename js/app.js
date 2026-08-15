@@ -57,10 +57,27 @@ window.App = (function () {
     if (Timeline.contentWidth() < avail - 6) Timeline.fit();
   }
 
+  /* ---------------- 引擎切换（MATLAB 工具箱式） ---------------- */
+  function activateEngine() {
+    const eng = Store.engineOf(Store.activeFile());
+    const escape = eng === 'escape';
+    U.$$('.tab-btn').forEach(b => { b.hidden = (b.dataset.engine === 'escape') !== escape; });
+    U.$$('.tab').forEach(t => { if (t.dataset.engine) t.hidden = (t.dataset.engine === 'escape') !== escape; });
+    if (escape) {
+      switchTab('escape-play');
+    } else {
+      switchTab('timeline');
+    }
+  }
+
   /* ---------------- 标签切换 ---------------- */
   function switchTab(name) {
     U.$$('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === name));
     U.$$('.tab').forEach(t => t.classList.toggle('active', t.id === 'tab-' + name));
+    if (name.indexOf('escape-') === 0) {
+      if (window.Escape) Escape.show(name);
+      return;
+    }
     if (name === 'document') loadDocumentIntoPage();
     if (name === 'notes') Notes.render();
     if (name === 'timeline') Timeline.refresh();
@@ -107,6 +124,7 @@ window.App = (function () {
     beatSel.value = modalBeatId;
     $('#f-start').value = b.start;
     $('#f-end').value = b.end;
+    $('#f-bh').value = U.isNum(b.bh) ? b.bh : '';
     $('#f-note').value = b.note || '';
     currentTags = (b.tags || []).slice();
     renderTagChips();
@@ -151,6 +169,9 @@ window.App = (function () {
       b.tags = currentTags.slice();
       b.refs = currentRefs.slice();
       b.duration = Math.max(0.15, end - start);
+      const bhVal = parseFloat($('#f-bh').value);
+      if (U.isNum(bhVal) && bhVal >= 30) b.bh = bhVal;
+      else if (b.bh != null) delete b.bh;
       if (modalBeatId && modalBeatId !== b.beatId) {
         // 显式改标注的时间点：块自动定位到该时间点
         Store.setBlockAnchor(b, modalBeatId, 0);
@@ -419,6 +440,7 @@ window.App = (function () {
         if (fd[k]) n += (fd[k].added || []).length + (fd[k].modified || []).length + (fd[k].removed || []).length;
       });
       if (fd.document) n++;
+      if (fd.escape) n++;
       if (fd.addedFile || fd.removed) n++;
     });
     if (pkg.library) {
@@ -584,6 +606,13 @@ window.App = (function () {
       '<li><b>＋ 节点</b>：插入时间节点并自动均分；<b>均分</b>按钮可随时恢复整齐排列</li>' +
       '<li><b>点击标尺</b>：放置红色播放头，拖动可移动</li>' +
       '</ul></div>' +
+      '<div class="help-sec"><h4>🧩 密室逃脱引擎</h4><ul>' +
+      '<li>每个文件带 <b>engine</b> 字段：timeline（时间轴）/ escape（密室逃脱）。左侧项目面板点不同文件，顶部标签自动切换——同一界面、不同工具箱</li>' +
+      '<li><b>▶ 试玩</b>：调查（两层菜单）→ 分析（只弹实际找到的内容）→ 解谜 → 离开 / 再看看；选项数字编号，查过/分析过有标记；每次进入试玩从当前谜题开头开始，门开后的弹窗会标注隐藏内容已找到 / 尚未找到</li>' +
+      '<li><b>🧩 谜题设计</b>：菜单树 + 选项编辑器；类型、出现条件 when、输出文本、二次触发、动态出现、add 标记</li>' +
+      '<li><b>📝 数据</b>：同一份 JSON（file.escape），可校验、导出</li>' +
+      '<li>谜题A · 书房已按《谜题A_书房_设计规格.md》完整实现：四要素静默解锁分析、摩斯密码 426、空心书壳二次触发、第一片博士记录、全局「开门离开」</li>' +
+      '</ul></div>' +
       '<div class="help-sec"><h4>📑 剧情线与事件块（流程图）</h4><ul>' +
       '<li>每条<b>剧情线（轨道）</b>代表一条故事线，同一时间多条线并行 = 平行发生的事件</li>' +
       '<li><b>＋ 事件块</b>：在播放头处新建；拖动移动、拖左右边缘改变时长</li>' +
@@ -592,7 +621,9 @@ window.App = (function () {
       '<li><b>🔗 联动</b>（默认开启）：拖动事件块或时间点＝<b>整体移动</b>——它标注的时间点带着同时间点的所有事件一起走，<b>时间点永远不会互相跨越</b>；<b>按住 Shift 拖动</b>＝只移动选中的对象（改动具体内容时用）；<b>方向键</b>＝独立微调；<b>L</b>＝切换联动 / 独立</li>' +
       '<li>重叠的事件块会自动分道堆叠；排太紧时<b>上下拖动事件块可手动换行</b>（右键「恢复自动排道」可还原）</li>' +
       '<li>右键事件块：复制 / 删除 / 连线</li>' +
-      '<li><b>连线</b>：选中一个块后点击工具栏「连线」，再点目标块，画出因果箭头</li>' +
+      '<li><b>连线</b>：每个事件块四边正中都有「挂钩」。选中源块 → 点「连线」→ 选<b>起点方向</b> → 点目标块 → 选<b>终点方向</b>，连线的起点终点严格按你选的方向（自动绕开事件块）；中途<b>点击空白可加折点</b>自定义轨迹，你的轨迹不会被自动改写</li>' +
+      '<li><b>连线标注</b>：<b>双击标注</b>可改内容，<b>拖动标注</b>可移动位置；右键连线还可设颜色、改起点/终点方向、重置标注位置、恢复自动轨迹</li>' +
+      '<li><b>块高</b>：编辑事件块时可自定义块高（像素），文字再多也放得下</li>' +
       '<li><b>▶ 顺序</b>：按时间顺序逐个浏览所有事件；<b>聚焦</b>：只看一条剧情线</li>' +
       '</ul></div>' +
       '<div class="help-sec"><h4>🏷️ 标签与专属时间线</h4><ul>' +
@@ -711,11 +742,12 @@ window.App = (function () {
     Projects.init();
     Library.init();
     Outline.init();
+    if (window.Escape) Escape.init();
     bindToolbar();
 
     Store.on('change', data => {
       if (!data || !data.skipRefresh) {
-        Timeline.refresh();
+        if (Store.engineOf(Store.activeFile()) === 'timeline') Timeline.refresh();
       }
       renderTagSummary();
       updateLayoutButton();
@@ -728,11 +760,13 @@ window.App = (function () {
       docLoaded = false;
       closeModal();
       loadDocumentIntoPage();
+      if (window.Escape) Escape.onProject();
       Timeline.refresh();
       Notes.render();
       updateTitle();
       Status.update();
       updateUndoRedo();
+      activateEngine();
     });
     Store.on('workspace', () => Status.update());
     Store.on('selection', () => {
@@ -760,6 +794,7 @@ window.App = (function () {
     Status.update();
     updateUndoRedo();
     updateLinkButton();
+    activateEngine();
     U.toast('欢迎使用剧本时间轴！按 ? 或点击右上角帮助查看功能', 'ok', 3600);
   }
 

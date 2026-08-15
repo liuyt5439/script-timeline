@@ -192,16 +192,41 @@
   pointer-events: none;
   overflow: visible;
 }
-#tl-links .link-path { pointer-events: stroke; stroke: #8b93a3; stroke-width: 1.6; fill: none; }
+#tl-links .link-path { pointer-events: stroke; stroke: #8b93a3; stroke-width: 1.3; fill: none; }
 #tl-links .link-hit { pointer-events: stroke; stroke: transparent; stroke-width: 10; cursor: pointer; }
 #tl-links .link-selected { stroke: var(--accent); stroke-width: 2.4; }
 #tl-links .link-label {
-  pointer-events: none;
+  pointer-events: all;
+  cursor: move;
   fill: var(--text-dim); font-size: 11px;
   paint-order: stroke;
   stroke: var(--bg); stroke-width: 3px;
 }
 #tl-links .link-temp { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; }
+
+/* ---------------- 连线方向选择器 ---------------- */
+.dir-picker {
+  position: fixed;
+  z-index: 220;
+  display: flex;
+  gap: 4px;
+  padding: 5px;
+  background: var(--bg-3);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+.dir-picker button {
+  width: 36px;
+  height: 32px;
+  font-size: 14px;
+  line-height: 1;
+  background: var(--bg-4);
+  border: 1px solid var(--border-light);
+  color: var(--text);
+  border-radius: 5px;
+}
+.dir-picker button:hover { background: var(--accent-2); color: #fff; border-color: var(--accent); }
 
 /* ---------------- 幽灵占位 ---------------- */
 #tl-ghost {

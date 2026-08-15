@@ -56,6 +56,10 @@ $tests = @{
     firstBlock.dispatchEvent(new MouseEvent('click', {bubbles:true}));
     document.getElementById('tl-link-mode').click();
     await sleep(80);
+    const dirS = document.querySelectorAll('.dir-picker button');
+    if (dirS.length !== 4) throw new Error('起点方向选择器未出现');
+    dirS[0].dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(80);
     if (!Store.state.linkFrom) throw new Error('连线模式未进入');
     document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
     if (Store.state.linkFrom) throw new Error('Esc 取消连线失败');
@@ -134,10 +138,20 @@ $tests = @{
     blocks[0].dispatchEvent(new MouseEvent('click', {bubbles:true}));
     document.getElementById('tl-link-mode').click();
     await sleep(80);
+    const dirS = document.querySelectorAll('.dir-picker button');
+    if (dirS.length !== 4) throw new Error('起点方向选择器未出现');
+    dirS[0].dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(80);
+    if (!Store.state.linkFrom) throw new Error('选方向后未进入连线模式');
     const blocks2 = document.querySelectorAll('.block');
     blocks2[3].dispatchEvent(new MouseEvent('click', {bubbles:true}));
     await sleep(120);
+    const dirE = document.querySelectorAll('.dir-picker button');
+    if (dirE.length !== 4) throw new Error('终点方向选择器未出现');
+    dirE[0].dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(120);
     if (Store.links().length !== 4) throw new Error('连线创建失败 links=' + Store.links().length);
+    if (document.querySelectorAll('#tl-links .link-temp').length !== 0) throw new Error('连线完成后临时虚线残留');
     const newLink = Store.links()[3];
     if (newLink.from !== 'k1' || newLink.to !== blocks2[3].dataset.id) throw new Error('连线端点错误');
     Store.select({type:'link', id: newLink.id});
@@ -949,6 +963,141 @@ $tests = @{
   } catch(e) {
     const res = document.createElement('div'); res.id='smoke-result14';
     res.textContent = 'SMOKE14 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
+  '_smoke15.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  await sleep(400);
+  try {
+    // 同时间上下排列的两块 + 一条连线
+    Store.mutateSilent(p => {
+      p.timeline.beats = [
+        {id:'b1', pos:0, label:'T0'}, {id:'b2', pos:1, label:'T1'}, {id:'b3', pos:2, label:'T2'}
+      ];
+      p.tracks = [
+        {id:'t1', name:'主线', color:'#4f8cff', laneH:56, laneW:170},
+        {id:'t2', name:'分支', color:'#e879f9', laneH:56, laneW:170}
+      ];
+      p.blocks = [
+        {id:'a1', trackId:'t1', type:'event', title:'上方块', html:'<p></p>', start:1.0, end:1.8, color:'', note:'', tags:[], refs:[], beatId:'b2', offset:0.4, duration:0.8},
+        {id:'a2', trackId:'t2', type:'event', title:'下方块', html:'<p></p>', start:1.0, end:1.6, color:'', note:'', tags:[], refs:[], beatId:'b2', offset:0.3, duration:0.6}
+      ];
+      p.links = [{id:'lk1', from:'a1', to:'a2', fromSide:'bottom', toSide:'left', label:''}];
+    }, {skipRefresh:true});
+    Timeline.refresh();
+    await sleep(250);
+    // 默认块高 48
+    const h1 = document.querySelector('.block[data-id="a1"]').getBoundingClientRect().height;
+    if (Math.round(h1) !== 60) throw new Error('默认块高应为 60，实际 ' + Math.round(h1));
+    // 连线：起点在源块正下方、终点在目标左侧中点
+    const d = document.querySelector('#tl-links .link-path').getAttribute('d');
+    const pm = Tracks.getPosMap();
+    const pa = pm.a1, pb = pm.a2;
+    const startXY = d.replace(/^M /, '').split(' L ')[0].split(' ').map(Number);
+    const endXY = d.trim().split(' ').slice(-2).map(Number);
+    if (Math.abs(startXY[0] - (pa.x + pa.w / 2)) > 1 || Math.abs(startXY[1] - (pa.y + pa.h)) > 1) {
+      throw new Error('起点不在源块正下方: ' + startXY);
+    }
+    if (Math.abs(endXY[0] - pb.x) > 1 || Math.abs(endXY[1] - (pb.y + pb.h / 2)) > 1) {
+      throw new Error('终点不在目标左侧: ' + endXY);
+    }
+    // 自定义块高
+    Store.mutate('设块高', () => { Store.blockById('a2').bh = 80; });
+    await sleep(150);
+    const h2 = document.querySelector('.block[data-id="a2"]').getBoundingClientRect().height;
+    if (Math.round(h2) !== 80) throw new Error('自定义块高未生效: ' + Math.round(h2));
+    // 新块应跟随前面的时间点（而不是后面的）
+    Store.mutateSilent(p => {
+      p.timeline.beats = [
+        {id:'db1', pos:0, label:'9月4日'},
+        {id:'db2', pos:1, label:'9月6日'}
+      ];
+      p.tracks = [{id:'dt1', name:'线', color:'#4f8cff', laneH:68, laneW:170}];
+      p.blocks = []; p.links = []; p.document = { html: '' }; p.notes = [];
+    }, {skipRefresh:true});
+    Timeline.refresh();
+    await sleep(120);
+    Tracks.addBlock();
+    await sleep(150);
+    const nb = Store.blocks()[Store.blocks().length - 1];
+    if (nb.beatId !== 'db1') throw new Error('新块应跟随前面的时间点: ' + nb.beatId);
+    document.getElementById('modal-cancel').click();
+    await sleep(80);
+    const res = document.createElement('div'); res.id='smoke-result15';
+    res.textContent = 'SMOKE15 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result15';
+    res.textContent = 'SMOKE15 FAIL: ' + e.message;
+    document.body.appendChild(res);
+  }
+})();
+'@
+  '_smoke16.html' = @'
+(async function(){
+  const $ = s => document.querySelector(s);
+  const sleep = ms => new Promise(r=>setTimeout(r,ms));
+  await sleep(400);
+  try {
+    Store.mutateSilent(p => {
+      p.timeline.beats = [
+        {id:'b1', pos:0, label:'T0'}, {id:'b2', pos:1, label:'T1'}, {id:'b3', pos:2, label:'T2'}
+      ];
+      p.tracks = [
+        {id:'t1', name:'主线', color:'#4f8cff', laneH:68, laneW:170},
+        {id:'t2', name:'分支', color:'#e879f9', laneH:68, laneW:170}
+      ];
+      p.blocks = [
+        {id:'a1', trackId:'t1', type:'event', title:'上方块', html:'<p></p>', start:1.0, end:1.8, color:'', note:'', tags:[], refs:[], beatId:'b2', offset:0.4, duration:0.8},
+        {id:'a2', trackId:'t2', type:'event', title:'下方块', html:'<p></p>', start:1.0, end:1.6, color:'', note:'', tags:[], refs:[], beatId:'b2', offset:0.3, duration:0.6}
+      ];
+      p.links = [];
+    }, {skipRefresh:true});
+    Timeline.refresh();
+    await sleep(200);
+    const pm = Tracks.getPosMap();
+    // 1. 锚点方向 bottom → left
+    Store.mutate('加线', () => {
+      Store.links().push({id:'L1', from:'a1', to:'a2', fromSide:'bottom', toSide:'left', label:'测试标注', color:''});
+    });
+    await sleep(150);
+    const d = document.querySelector('#tl-links .link-path').getAttribute('d');
+    const start = d.replace(/^M /,'').split(' L ')[0].split(' ').map(Number);
+    const end = d.trim().split(' ').slice(-2).map(Number);
+    const A = [pm.a1.x + pm.a1.w/2, pm.a1.y + pm.a1.h];
+    const B = [pm.a2.x, pm.a2.y + pm.a2.h/2];
+    if (Math.abs(start[0]-A[0])>1 || Math.abs(start[1]-A[1])>1) throw new Error('起点不在下方挂钩: ' + start);
+    if (Math.abs(end[0]-B[0])>1 || Math.abs(end[1]-B[1])>1) throw new Error('终点不在左侧挂钩: ' + end);
+    // 2. 自定义轨迹严格生效
+    Store.mutate('自定义轨迹', () => {
+      const l = Store.linkById('L1');
+      l.path = [[420, 200], [280, 200], [280, 240]];
+    });
+    await sleep(150);
+    const d2 = document.querySelectorAll('#tl-links .link-path')[0].getAttribute('d');
+    if (d2.indexOf(' 420 200 ') < 0) throw new Error('自定义折点未生效: ' + d2);
+    // 3. 标注自定义位置
+    Store.mutate('标注位置', () => { Store.linkById('L1').labelPos = {x: 350, y: 150}; });
+    await sleep(150);
+    const lbl = document.querySelector('#tl-links .link-label');
+    if (!lbl || Math.abs(parseFloat(lbl.getAttribute('x')) - 350) > 1 || Math.abs(parseFloat(lbl.getAttribute('y')) - 150) > 1) {
+      throw new Error('标注自定义位置未生效');
+    }
+    // 4. 编辑标注内容
+    Store.mutate('编辑标注', () => { Store.linkById('L1').label = '改后的标注'; });
+    await sleep(150);
+    const lbl2 = document.querySelector('#tl-links .link-label');
+    if (!lbl2 || lbl2.textContent !== '改后的标注') throw new Error('标注内容未更新');
+    const res = document.createElement('div'); res.id='smoke-result16';
+    res.textContent = 'SMOKE16 PASS';
+    document.body.appendChild(res);
+  } catch(e) {
+    const res = document.createElement('div'); res.id='smoke-result16';
+    res.textContent = 'SMOKE16 FAIL: ' + e.message;
     document.body.appendChild(res);
   }
 })();

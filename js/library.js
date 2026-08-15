@@ -584,7 +584,7 @@ window.Library = (function () {
     head.innerHTML = '<b>搜索结果</b><span>' + U.escapeHtml(ui.search) + '</span>';
     box.appendChild(head);
     const r = Store.searchProject(ui.search);
-    const total = r.entries.length + r.blocks.length + r.documents.length + r.notes.length;
+    const total = r.entries.length + r.blocks.length + r.documents.length + r.notes.length + (r.escapes || []).length;
     if (!total) {
       box.innerHTML += '<div class="lib-empty">没有找到与「' + U.escapeHtml(ui.search) + '」相关的内容</div>';
       return;
@@ -611,6 +611,24 @@ window.Library = (function () {
           '<div class="le-meta"><span class="le-cat">📄 ' + U.escapeHtml(x.file.name) + '</span>' +
           '<span class="le-tags">' + U.niceTime(x.block.start) + '</span></div></div>';
         el.addEventListener('click', () => openBlockAt(x.file, x.block));
+        g.appendChild(el);
+      });
+      box.appendChild(g);
+    }
+    if (r.escapes && r.escapes.length) {
+      const g = document.createElement('div'); g.className = 'lib-search-group';
+      g.innerHTML = '<div class="lsg-title">🧩 密室逃脱谜题（' + r.escapes.length + '）</div>';
+      r.escapes.forEach(x => {
+        const el = document.createElement('div');
+        el.className = 'lib-entry';
+        const es = x.file.escape || {};
+        el.innerHTML = '<div class="le-ic">🧩</div><div class="le-main"><div class="le-name">' +
+          U.escapeHtml(x.file.name + ' · ' + ((es.meta || {}).title || '谜题')) + '</div>' +
+          '<div class="le-meta"><span class="le-cat">📄 ' + U.escapeHtml(x.file.name) + '</span></div></div>';
+        el.addEventListener('click', () => {
+          Store.setActiveFile(x.file.id, Store.activeProject().id);
+          if (window.App) App.switchTab('escape-play');
+        });
         g.appendChild(el);
       });
       box.appendChild(g);

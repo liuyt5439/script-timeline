@@ -1,0 +1,226 @@
+/* ============================================================
+   密室逃脱引擎 escape.css
+   - 试玩：房间舞台 + 动态选项菜单 + 解谜输入 + 弹窗
+   - 谜题设计台：菜单树 + 选项编辑
+   - 数据：JSON 视图
+   ============================================================ */
+
+/* ---------------- 试玩 ---------------- */
+#esc-play-body { flex: 1; min-height: 0; display: flex; }
+#esc-stage {
+  flex: 1; position: relative; overflow: hidden; background: #0b0e16;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 12px; padding: 16px;
+}
+#esc-bg {
+  position: absolute; inset: 0; transition: background 1s ease;
+}
+#esc-bg.esc-bg-fade { animation: esc-bg-in .8s ease; }
+@keyframes esc-bg-in { from { opacity: 0; } to { opacity: 1; } }
+#esc-shade {
+  position: absolute; inset: 0; pointer-events: none;
+  background:
+    radial-gradient(120% 90% at 50% 10%, transparent 35%, rgba(0,0,0,.5) 100%),
+    linear-gradient(180deg, rgba(0,0,0,.2), transparent 30%, transparent 60%, rgba(0,0,0,.7));
+}
+
+.esc-card {
+  position: relative; z-index: 3; width: min(560px, 86%); max-height: 84%;
+  display: flex; flex-direction: column; gap: 14px;
+  background: linear-gradient(180deg, rgba(17,19,27,.94), rgba(9,11,16,.97));
+  border: 1px solid rgba(255,255,255,.14); border-radius: 14px;
+  padding: 22px 24px; box-shadow: 0 16px 40px rgba(0,0,0,.55);
+  backdrop-filter: blur(8px);
+}
+#esc-output.esc-card { max-height: 34%; overflow: auto; }
+#esc-menu-box.esc-card { max-height: 58%; }
+#esc-puzzle.esc-card { max-height: 84%; }
+#esc-output { overflow: auto; }
+#esc-output .esc-output-phase {
+  color: var(--text-faint); font-size: 11px; letter-spacing: 1px; margin-bottom: 10px;
+}
+#esc-output .esc-output-text {
+  font-size: 14.5px; line-height: 1.9; color: #f2f3f7; user-select: text;
+  white-space: pre-wrap;
+}
+#esc-output .esc-output-text b { color: #fbbf24; font-weight: 700; }
+#esc-output .esc-output-text .esc-note { color: #c9b8ff; }
+
+#esc-menu-box { overflow: auto; }
+#esc-menu-title {
+  font-size: 13px; color: var(--text-dim); margin-bottom: 12px;
+  border-left: 3px solid var(--accent); padding-left: 9px; letter-spacing: 1px;
+}
+.esc-menu-item {
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 10px 12px; margin: 4px 0; border-radius: 8px;
+  background: rgba(46,50,61,.55); border: 1px solid var(--border-light); color: var(--text);
+  font-size: 13.5px; cursor: pointer; transition: background .12s, border-color .12s, transform .12s;
+}
+.esc-menu-item:hover { background: var(--bg-4); border-color: #4a5263; transform: translateX(2px); }
+.esc-menu-item .esc-num {
+  flex: 0 0 auto; min-width: 20px; height: 20px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 6px; background: var(--accent-2); color: #fff; font-size: 11px; font-weight: 700;
+}
+.esc-menu-item .esc-item-text { flex: 1; }
+.esc-menu-item .esc-item-mark { flex: 0 0 auto; font-size: 10.5px; color: var(--text-faint); }
+.esc-menu-item.esc-item-used .esc-item-text { color: var(--text-dim); }
+.esc-menu-item.esc-item-used { opacity: .82; }
+.esc-menu-item.esc-item-locked { opacity: .38; cursor: default; }
+.esc-menu-item.esc-item-leave { border-color: #7a5a12; background: rgba(59,46,12,.55); }
+.esc-menu-item.esc-item-leave .esc-num { background: #b45309; }
+
+#esc-puzzle { width: min(420px, 84%); }
+#esc-puzzle-title {
+  font-size: 13px; color: var(--text-dim); margin-bottom: 10px;
+  border-left: 3px solid #f59e0b; padding-left: 9px; letter-spacing: 1px;
+}
+#esc-puzzle-body { display: flex; flex-direction: column; gap: 10px; }
+.esc-input-row { display: flex; gap: 8px; }
+.esc-input-row input {
+  flex: 1; padding: 9px 12px; border-radius: 8px; border: 1px solid var(--border-light);
+  background: var(--bg-3); color: #fff; font-family: var(--mono); font-size: 16px; letter-spacing: 3px;
+}
+.esc-input-row input:focus { outline: 1px solid var(--accent); }
+#esc-puzzle-actions { display: flex; gap: 8px; justify-content: flex-end; }
+.esc-puzzle-note { font-size: 12px; color: #fbbf24; }
+.esc-puzzle-fail { font-size: 12px; color: #fca5a5; }
+
+#esc-popup {
+  position: absolute; inset: 0; z-index: 6; display: flex; align-items: center; justify-content: center;
+  background: rgba(4,5,8,.6); backdrop-filter: blur(4px);
+}
+.esc-popup-card {
+  width: min(440px, 86%); padding: 22px 24px; border-radius: 14px;
+  background: linear-gradient(180deg, rgba(20,22,31,.97), rgba(10,12,18,.98));
+  border: 1px solid rgba(255,255,255,.16); box-shadow: 0 18px 44px rgba(0,0,0,.6);
+}
+.esc-popup-tag {
+  display: inline-block; font-size: 11px; padding: 3px 9px; border-radius: 20px;
+  margin-bottom: 10px; letter-spacing: 1px;
+}
+.esc-popup-tag.found { color: #86efac; background: rgba(34,197,94,.12); border: 1px solid rgba(34,197,94,.35); }
+.esc-popup-tag.missed { color: #fbbf24; background: rgba(245,158,11,.12); border: 1px solid rgba(245,158,11,.35); }
+#esc-popup-text { font-size: 14.5px; line-height: 1.9; color: #f2f3f7; margin-bottom: 16px; }
+#esc-popup-actions { display: flex; flex-direction: column; gap: 8px; }
+
+#esc-end {
+  position: absolute; inset: 0; z-index: 7; display: flex; flex-direction: column;
+  align-items: center; justify-content: center; gap: 10px; padding: 30px;
+  background: rgba(4,5,9,.86); backdrop-filter: blur(5px); text-align: center;
+}
+#esc-end .ee-title { font-size: 26px; letter-spacing: 3px; font-weight: 700; color: #fff; }
+#esc-end .ee-sub { color: var(--text-dim); font-size: 13px; line-height: 1.8; max-width: 520px; }
+#esc-end .ee-actions { display: flex; gap: 10px; margin-top: 12px; }
+
+#esc-state-panel {
+  position: absolute; top: 14px; right: 14px; z-index: 5; width: 250px; max-height: 44%;
+  overflow: auto; padding: 10px 12px; border-radius: 10px;
+  background: rgba(12,14,21,.92); border: 1px solid var(--border-light); font-size: 12px;
+}
+#esc-state-panel .es-row { display: flex; justify-content: space-between; gap: 10px; padding: 2px 0; }
+#esc-state-panel .es-row span:first-child { color: var(--text-dim); }
+#esc-state-panel .es-row span:last-child { font-family: var(--mono); color: #7dd3fc; word-break: break-all; }
+
+#esc-play-status {
+  height: 26px; display: flex; align-items: center; gap: 14px; padding: 0 12px;
+  background: var(--bg-2); border-top: 1px solid var(--border);
+}
+#esc-play-status span { color: var(--text-faint); font-size: 11.5px; }
+
+.esc-room-label { color: var(--text); font-size: 12.5px; }
+
+/* ---------------- 谜题设计台 ---------------- */
+#esc-design-body { flex: 1; min-height: 0; display: flex; }
+#esc-menu-list {
+  width: 260px; flex: 0 0 260px; overflow: auto;
+  background: var(--bg-2); border-right: 1px solid var(--border); padding: 8px;
+}
+.esc-rules-title {
+  font-size: 11px; color: var(--text-dim); letter-spacing: 1px;
+  padding: 6px 8px; border-bottom: 1px solid var(--border); margin-bottom: 6px;
+}
+.esc-rule {
+  font-size: 11px; line-height: 1.6; padding: 6px 8px; margin: 4px 0;
+  background: var(--bg-3); border: 1px solid var(--border); border-radius: 7px;
+}
+.esc-rule b { color: #8fc4ff; font-size: 11.5px; }
+.esc-rule div { color: var(--text-faint); margin-top: 2px; }
+.esc-menu-node {
+  padding: 8px 10px; border-radius: 7px; margin: 2px 0; cursor: pointer;
+  border: 1px solid transparent; color: var(--text-dim);
+}
+.esc-menu-node:hover { background: var(--bg-3); color: var(--text); }
+.esc-menu-node.active { background: var(--bg-4); color: #fff; border-color: var(--border-light); }
+.esc-menu-node .emn-title { font-weight: 600; font-size: 12.5px; }
+.esc-menu-node .emn-meta { font-size: 10.5px; color: var(--text-faint); margin-top: 2px; }
+.esc-menu-node.emn-root .emn-title::before { content: "◎ "; color: var(--accent); }
+.esc-menu-node.emn-analyze .emn-title::before { content: "⚖ "; color: #f59e0b; }
+
+#esc-menu-detail { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+#esc-menu-detail-head {
+  padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg-2);
+  display: flex; align-items: center; gap: 10px;
+}
+#esc-menu-detail-head input { flex: 1; max-width: 320px; }
+#esc-menu-items-table { flex: 1; overflow: auto; padding: 10px 14px; }
+.esc-design-item {
+  display: flex; align-items: center; gap: 10px; padding: 8px 10px; margin: 4px 0;
+  border-radius: 7px; background: var(--bg-2); border: 1px solid var(--border);
+  cursor: pointer;
+}
+.esc-design-item:hover { border-color: #4a5263; }
+.esc-design-item.selected { outline: 1px solid var(--accent); border-color: var(--accent); }
+.esc-design-item .edi-text { flex: 1; min-width: 0; font-size: 12.5px; }
+.esc-design-item .edi-tag {
+  display: inline-block; font-size: 10px; margin-left: 6px; padding: 0 6px;
+  border-radius: 20px; background: rgba(79,140,255,.15); color: #8fc4ff;
+}
+.esc-design-item .edi-cond {
+  display: block; font-size: 10.5px; color: var(--text-faint); margin-top: 2px;
+  font-family: var(--mono);
+}
+.esc-design-item .edi-add { color: #fbbf24; }
+.esc-design-item .edi-kind {
+  flex: 0 0 auto; font-size: 10px; padding: 1px 7px; border-radius: 20px;
+  background: var(--bg-3); color: var(--text-dim); border: 1px solid var(--border);
+}
+.esc-design-item .edi-kind.k-puzzle { color: #7dd3fc; border-color: #1d4ed8; }
+.esc-design-item .edi-kind.k-clue { color: #c4b5fd; border-color: #6d28d9; }
+.esc-design-item .edi-kind.k-distractor { color: #fda4af; border-color: #9f1239; }
+.esc-design-item .edi-kind.k-leave { color: #fbbf24; border-color: #b45309; }
+.esc-design-item .edi-kind.k-dynamic { color: #86efac; border-color: #15803d; }
+
+#esc-item-editor {
+  border-top: 1px solid var(--border); background: var(--bg-2);
+  padding: 12px 16px; max-height: 48%; overflow: auto; display: flex; flex-direction: column; gap: 8px;
+}
+#esc-item-editor-head { display: flex; align-items: center; gap: 8px; }
+#esc-item-editor-head b { font-size: 12.5px; }
+.esc-edit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.esc-edit-grid label { display: flex; flex-direction: column; gap: 3px; font-size: 11px; color: var(--text-dim); }
+.esc-edit-grid label.full { grid-column: 1 / -1; }
+.esc-edit-grid input, .esc-edit-grid select, .esc-edit-grid textarea {
+  background: var(--bg-3); border: 1px solid var(--border-light); color: var(--text);
+  border-radius: 5px; padding: 5px 8px; font-size: 12px; resize: vertical;
+}
+.esc-edit-grid textarea { min-height: 60px; font-family: var(--mono); line-height: 1.5; }
+.esc-edit-grid .hint { color: var(--text-faint); font-size: 10.5px; }
+
+/* ---------------- 数据视图 ---------------- */
+#esc-source-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+#esc-source {
+  flex: 1; width: 100%; resize: none; border: 0; outline: none;
+  background: #111318; color: #e8e8ea; padding: 14px 16px;
+  font-family: var(--mono); font-size: 12.5px; line-height: 1.65; tab-size: 2;
+}
+#esc-errors { padding: 8px 14px; background: var(--bg-2); border-top: 1px solid var(--border); max-height: 140px; overflow: auto; }
+#esc-errors:empty { display: none; }
+.esc-error { color: #fca5a5; font-size: 12px; line-height: 1.7; }
+.esc-error::before { content: "✕ "; }
+.esc-ok { color: #86efac; font-size: 12px; }
+.esc-ok::before { content: "✓ "; }
+
+.esc-empty {
+  margin: auto; text-align: center; color: var(--text-dim); line-height: 2; padding: 40px;
+}

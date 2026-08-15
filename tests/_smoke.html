@@ -239,6 +239,7 @@
         <label>标注时间点 <select id="f-beat" title="这个事件块标注在哪个时间点上；拖动时间点（或块）时它会跟着一起走"></select></label>
         <label>开始 <input id="f-start" type="number" step="0.1" min="0"/></label>
         <label>结束 <input id="f-end" type="number" step="0.1" min="0"/></label>
+        <label>块高 <input id="f-bh" type="number" min="30" max="160" step="2" placeholder="默认" title="事件块高度（像素），留空用默认"></label>
       </div>
       <div id="modal-tags">
         <label>标签（角色 / 重要物品 / 关键词，可添加多个，用于「🏷️ 标签」追踪专属时间线）
@@ -343,6 +344,10 @@
     const firstBlock = document.querySelector('.block');
     firstBlock.dispatchEvent(new MouseEvent('click', {bubbles:true}));
     document.getElementById('tl-link-mode').click();
+    await sleep(80);
+    const dirS = document.querySelectorAll('.dir-picker button');
+    if (dirS.length !== 4) throw new Error('起点方向选择器未出现');
+    dirS[0].dispatchEvent(new MouseEvent('click', {bubbles:true}));
     await sleep(80);
     if (!Store.state.linkFrom) throw new Error('连线模式未进入');
     document.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));

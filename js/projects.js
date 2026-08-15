@@ -43,6 +43,10 @@ window.Projects = (function () {
         U.showMenu(e.clientX, e.clientY, [
           { label: '切换到此项目', action: () => Store.setActiveFile(p.files[0].id, p.id) },
           { label: '重命名', action: () => startInlineRename(item, p.name, v => Store.renameProject(p.id, v)) },
+          { label: '🧩 在此项目新建谜题文件', action: () => {
+            const name = prompt('谜题名称：', '谜题 · 新房间');
+            if (name && name.trim()) Store.createEscapeFile(p.id, name.trim(), null);
+          } },
           { sep: true },
           {
             label: '删除项目', danger: true, action: () => {
@@ -74,7 +78,7 @@ window.Projects = (function () {
       el.className = 'pp-item pp-file' +
         (ws.activeFileId === f.id ? ' active' : '') +
         (filtered ? ' filtered-out' : '');
-      el.innerHTML = '<span class="ficon">📄</span><span class="name">' + U.escapeHtml(f.name) + '</span>';
+      el.innerHTML = '<span class="ficon">' + (Store.engineOf(f) === 'escape' ? '🧩' : '📄') + '</span><span class="name">' + U.escapeHtml(f.name) + '</span>';
       el.addEventListener('click', () => Store.setActiveFile(f.id));
       el.addEventListener('dblclick', e => {
         e.stopPropagation();

@@ -10,7 +10,7 @@
 window.Tracks = (function () {
   const LANE_H = () => Timeline.LANE_H;
   const LANE_W = () => Timeline.LANE_W;
-  const BLOCK_H = 44;    // 横向：事件块固定高度（加宽轨道 = 留出上下空隙，不放大块）
+  const BLOCK_H = 60;    // 横向：事件块默认高度（可逐块自定义 b.bh；加宽轨道 = 留出空隙）
   const BLOCK_W = 140;   // 纵向：事件块固定宽度
   const SIDEBAR_W = () => Timeline.SIDEBAR_W;
   const RULER_H = () => Timeline.RULER_H;
@@ -65,8 +65,20 @@ window.Tracks = (function () {
   }
 
   /* ---------------- 事件块元素（横纵通用） ---------------- */
+  function blockSize(b, vMode, laneSize) {
+    const ls = laneSize || (vMode ? LANE_W() : LANE_H());
+    if (vMode) {
+      return { w: BLOCK_W, h: Math.max((b.end - b.start) * Timeline.pxPerUnit(), 16) };
+    }
+    return {
+      w: Math.max((b.end - b.start) * Timeline.pxPerUnit(), 16),
+      h: Math.max(30, Math.min(U.isNum(b.bh) ? b.bh : BLOCK_H, ls - 6)),
+    };
+  }
+
   function blockEl(b, lane, vMode, laneSize) {
     const ls = laneSize || (vMode ? LANE_W() : LANE_H());
+    const size = blockSize(b, vMode, laneSize);
     const el = document.createElement('div');
     el.className = 'block';
     el.dataset.id = b.id;
@@ -80,9 +92,9 @@ window.Tracks = (function () {
       el.style.width = BLOCK_W + 'px';
     } else {
       el.style.left = (b.start * ppu) + 'px';
-      el.style.top = (lane * ls + (ls - BLOCK_H) / 2) + 'px';
+      el.style.top = (lane * ls + (ls - size.h) / 2) + 'px';
       el.style.width = durPx + 'px';
-      el.style.height = BLOCK_H + 'px';
+      el.style.height = size.h + 'px';
     }
     el.style.background = Store.blockColor(b);
 
@@ -245,7 +257,7 @@ window.Tracks = (function () {
         else { el.style.left = (ps * ppu) + 'px'; el.style.width = durPx + 'px'; }
         const tl = laneOf(ev);
         if (vMode) el.style.left = (tl * laneSize + (laneSize - BLOCK_W) / 2) + 'px';
-        else el.style.top = (tl * laneSize + (laneSize - BLOCK_H) / 2) + 'px';
+        else el.style.top = (tl * laneSize + (laneSize - blockSize(b, false, laneSize).h) / 2) + 'px';
         Flow.render();
       };
       const up = ev => {
@@ -582,7 +594,9 @@ window.Tracks = (function () {
     p.tracks.forEach(t => {
       const visBlocks = Store.blocks().filter(b => b.trackId === t.id && (!pred || pred(b)));
       const lc = lanes[t.id] || { count: 1, assign: {} };
-      const laneH = t.laneH || LANE_H();
+      // 轨道高度：至少容纳本轨最高的块（自定义块高会自动撑高轨道）
+      const maxBh = visBlocks.reduce((m, b) => Math.max(m, U.isNum(b.bh) ? b.bh : BLOCK_H), 0);
+      const laneH = Math.max(t.laneH || LANE_H(), maxBh + 8);
       const h = lc.count * laneH;
       const cnt = visBlocks.length;
       const rowSel = sel && sel.type === 'track' && sel.id === t.id;
@@ -621,11 +635,11 @@ window.Tracks = (function () {
         const lane = lc.assign[b.id] != null ? lc.assign[b.id] : 0;
         const el = blockEl(b, lane, false, laneH);
         area.appendChild(el);
-        const bw = Math.max((b.end - b.start) * ppu, 16);
+        const size = blockSize(b, false, laneH);
         posMap[b.id] = {
           x: SIDEBAR_W() + b.start * ppu,
-          y: RULER_H() + y + lane * laneH + (laneH - BLOCK_H) / 2,
-          w: bw, h: BLOCK_H,
+          y: RULER_H() + y + lane * laneH + (laneH - size.h) / 2,
+          w: size.w, h: size.h,
         };
       });
       // 行高拖拽手柄
@@ -756,11 +770,12 @@ window.Tracks = (function () {
         const lane = lc.assign[b.id] != null ? lc.assign[b.id] : 0;
         const el = blockEl(b, lane, true, laneW);
         col.appendChild(el);
+        const size = blockSize(b, true, laneW);
         posMap[b.id] = {
           x: SIDEBAR_W() + acc[t.id] + lane * laneW + (laneW - BLOCK_W) / 2,
           y: HEADER_H() + b.start * ppu,
-          w: BLOCK_W,
-          h: Math.max((b.end - b.start) * ppu, 16),
+          w: size.w,
+          h: size.h,
         };
       });
       // 列宽拖拽手柄

@@ -239,6 +239,7 @@
         <label>标注时间点 <select id="f-beat" title="这个事件块标注在哪个时间点上；拖动时间点（或块）时它会跟着一起走"></select></label>
         <label>开始 <input id="f-start" type="number" step="0.1" min="0"/></label>
         <label>结束 <input id="f-end" type="number" step="0.1" min="0"/></label>
+        <label>块高 <input id="f-bh" type="number" min="30" max="160" step="2" placeholder="默认" title="事件块高度（像素），留空用默认"></label>
       </div>
       <div id="modal-tags">
         <label>标签（角色 / 重要物品 / 关键词，可添加多个，用于「🏷️ 标签」追踪专属时间线）
@@ -355,10 +356,20 @@
     blocks[0].dispatchEvent(new MouseEvent('click', {bubbles:true}));
     document.getElementById('tl-link-mode').click();
     await sleep(80);
+    const dirS = document.querySelectorAll('.dir-picker button');
+    if (dirS.length !== 4) throw new Error('起点方向选择器未出现');
+    dirS[0].dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(80);
+    if (!Store.state.linkFrom) throw new Error('选方向后未进入连线模式');
     const blocks2 = document.querySelectorAll('.block');
     blocks2[3].dispatchEvent(new MouseEvent('click', {bubbles:true}));
     await sleep(120);
+    const dirE = document.querySelectorAll('.dir-picker button');
+    if (dirE.length !== 4) throw new Error('终点方向选择器未出现');
+    dirE[0].dispatchEvent(new MouseEvent('click', {bubbles:true}));
+    await sleep(120);
     if (Store.links().length !== 4) throw new Error('连线创建失败 links=' + Store.links().length);
+    if (document.querySelectorAll('#tl-links .link-temp').length !== 0) throw new Error('连线完成后临时虚线残留');
     const newLink = Store.links()[3];
     if (newLink.from !== 'k1' || newLink.to !== blocks2[3].dataset.id) throw new Error('连线端点错误');
     Store.select({type:'link', id: newLink.id});
