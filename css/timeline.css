@@ -203,6 +203,8 @@
   stroke: var(--bg); stroke-width: 3px;
 }
 #tl-links .link-temp { stroke: var(--accent); stroke-width: 2; stroke-dasharray: 6 4; }
+#tl-scroll.link-mode { cursor: crosshair; }
+#tl-scroll.link-mode.free-mode { cursor: cell; }
 
 /* ---------------- 连线方向选择器 ---------------- */
 .dir-picker {

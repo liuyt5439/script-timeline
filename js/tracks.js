@@ -202,6 +202,7 @@ window.Tracks = (function () {
         { label: '🏷️ 编辑标签', action: () => Store.emit('edit-block', b.id, { focusTag: true }) },
         { label: '📋 复制事件块', action: () => duplicateBlock(b.id) },
         { label: '🔗 从此块连线', action: () => Flow.beginLink(b.id) },
+        { label: '🖊 从此块自由连线', action: () => Flow.beginFreeLink(b.id) },
         { label: '播放头移到这里', action: () => Timeline.setPlayhead(b.start) },
         ...(U.isNum(b.lane) || U.isNum(b.yOff) ? [{ label: '↕ 恢复自动排道 / 归位', action: () => {
           Store.mutate('恢复自动排道', () => { b.lane = null; if (U.isNum(b.yOff)) delete b.yOff; });

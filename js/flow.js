@@ -17,6 +17,7 @@ window.Flow = (function () {
   let waypoints = [];         // 用户点击空白添加的折点
   let linkFromSide = 'right'; // 起点挂钩方向
   let routeCache = {};        // 自动路由缓存（布局重算时清空）
+  let freeMode = false;       // 自由轨迹模式：必须先点空白加折点，再点目标块
 
   const setPositions = m => { posMap = m; routeCache = {}; };
 
@@ -117,74 +118,65 @@ window.Flow = (function () {
     return y;
   }
 
-  // 自动选路：网格 A*（借鉴流程图软件的正交布线做法）。
-  // 起点/终点先沿所选边向外退一个 clearance，再在 4 邻接网格上找
-  // 不穿过任何事件块（含避让间距）的最短正交路径；节点移动后重新渲染即重新找路。
+  // 自动选路：正交可视性图（visibility graph）。
+  // 这是 draw.io / mxGraph 一类流程图工具常用的做法：只在「事件块外扩后的
+  // 四角 + 起终点」之间连横平竖直的线段，然后用带拐弯代价的最短路找路。
+  // 结果就是典型的「先下去，拐个弯，再上来」——段数少、没有台阶状锯齿。
   function inflateRect(o, m) {
     return { x: o.x - m, y: o.y - m, w: o.w + m * 2, h: o.h + m * 2 };
   }
 
-  function cellRectBlocked(rects, cx, cy, cell) {
-    const px = cx + cell / 2, py = cy + cell / 2;
-    return rects.some(r => px > r.x && px < r.x + r.w && py > r.y && py < r.y + r.h);
+  function pointInsideRect(p, r) {
+    return p[0] > r.x + 0.01 && p[0] < r.x + r.w - 0.01 &&
+           p[1] > r.y + 0.01 && p[1] < r.y + r.h - 0.01;
   }
 
-  function nearestFreeCell(col, row, cols, rows, blocked, maxR) {
-    if (!blocked[row * cols + col]) return [col, row];
-    for (let r = 1; r <= (maxR || 10); r++) {
-      for (let dy = -r; dy <= r; dy++) {
-        for (let dx = -r; dx <= r; dx++) {
-          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
-          const nx = col + dx, ny = row + dy;
-          if (nx < 0 || ny < 0 || nx >= cols || ny >= rows) continue;
-          if (!blocked[ny * cols + nx]) return [nx, ny];
-        }
-      }
+  // 横平竖直的线段是否“穿过”某个矩形内部（贴着边界走不算穿过）
+  function segBlocked(a, b, rects) {
+    const horiz = Math.abs(a[1] - b[1]) < 0.5;
+    if (horiz) {
+      const y = (a[1] + b[1]) / 2;
+      const x0 = Math.min(a[0], b[0]), x1 = Math.max(a[0], b[0]);
+      return rects.some(r => y > r.y + 0.01 && y < r.y + r.h - 0.01 &&
+        x1 > r.x + 0.01 && x0 < r.x + r.w - 0.01);
     }
-    return null;
+    const x = (a[0] + b[0]) / 2;
+    const y0 = Math.min(a[1], b[1]), y1 = Math.max(a[1], b[1]);
+    return rects.some(r => x > r.x + 0.01 && x < r.x + r.w - 0.01 &&
+      y1 > r.y + 0.01 && y0 < r.y + r.h - 0.01);
   }
 
-  function simplifyOrth(pts) {
-    const out = [];
-    for (let i = 0; i < pts.length; i++) {
-      if (i > 0 && i < pts.length - 1) {
-        const a = pts[i - 1], b = pts[i], c = pts[i + 1];
-        if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue;
-      }
-      out.push(pts[i]);
-    }
-    return out;
-  }
-
-  function gridRoute(S, T, obstacles, cell) {
+  // Hanan 网格 + A*：只使用「障碍物四边 + 起终点」的 x/y 坐标线作为网格。
+  // 因为网格线与障碍物边界重合，路径只会在事件块边缘或起终点处拐弯，
+  // 不会出现台阶状锯齿；之后再把共线的中间点合并掉。
+  function hananRoute(S, T, obstacles) {
     const rects = (obstacles || []).filter(o => o && o.w > 0 && o.h > 0).map(o => inflateRect(o, 14));
-    const xs = [S[0], T[0]], ys = [S[1], T[1]];
-    rects.forEach(r => { xs.push(r.x, r.x + r.w); ys.push(r.y, r.y + r.h); });
-    const pad = cell * 3;
-    const minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad;
-    const minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
-    const cols = Math.max(3, Math.ceil((maxX - minX) / cell));
-    const rows = Math.max(3, Math.ceil((maxY - minY) / cell));
-    const blocked = new Uint8Array(cols * rows);
-    for (let r = 0; r < rows; r++) {
-      const cy = minY + r * cell;
-      for (let c = 0; c < cols; c++) {
-        const cx = minX + c * cell;
-        if (cellRectBlocked(rects, cx, cy, cell)) blocked[r * cols + c] = 1;
+    const Xs = [S[0], T[0]], Ys = [S[1], T[1]];
+    rects.forEach(r => { Xs.push(r.x, r.x + r.w); Ys.push(r.y, r.y + r.h); });
+    Xs.sort((a, b) => a - b);
+    Ys.sort((a, b) => a - b);
+    const uniq = arr => arr.filter((v, i) => i === 0 || v !== arr[i - 1]);
+    const xs = uniq(Xs), ys = uniq(Ys);
+    const W = xs.length, H = ys.length;
+    const N = W * H;
+    const blocked = new Uint8Array(N);
+    for (let j = 0; j < H; j++) {
+      for (let i = 0; i < W; i++) {
+        if (rects.some(r => pointInsideRect([xs[i], ys[j]], r))) blocked[j * W + i] = 1;
       }
     }
-    const start = nearestFreeCell(Math.round((S[0] - minX) / cell - 0.5), Math.round((S[1] - minY) / cell - 0.5), cols, rows, blocked, 12);
-    const end = nearestFreeCell(Math.round((T[0] - minX) / cell - 0.5), Math.round((T[1] - minY) / cell - 0.5), cols, rows, blocked, 12);
-    if (!start || !end) return null;
+    const si = ys.findIndex(v => Math.abs(v - S[1]) < 0.5) * W + xs.findIndex(v => Math.abs(v - S[0]) < 0.5);
+    const ti = ys.findIndex(v => Math.abs(v - T[1]) < 0.5) * W + xs.findIndex(v => Math.abs(v - T[0]) < 0.5);
+    if (si < 0 || ti < 0 || blocked[si] || blocked[ti]) return null;
 
-    const n = cols * rows;
-    const g = new Float64Array(n).fill(Infinity);
-    const f = new Float64Array(n).fill(Infinity);
-    const came = new Int32Array(n).fill(-1);
-    const dirTo = new Int8Array(n).fill(-1);
-    const closed = new Uint8Array(n);
-    const idx = (c, r) => r * cols + c;
-    const heap = [];
+    const g = new Float64Array(N).fill(Infinity);
+    const f = new Float64Array(N).fill(Infinity);
+    const came = new Int32Array(N).fill(-1);
+    const dirTo = new Int8Array(N).fill(-1);
+    const closed = new Uint8Array(N);
+    g[si] = 0;
+    f[si] = Math.abs(xs[si % W] - xs[ti % W]) + Math.abs(ys[(si / W) | 0] - ys[(ti / W) | 0]);
+    const heap = [si];
     const push = (i) => {
       heap.push(i);
       let k = heap.length - 1;
@@ -208,42 +200,50 @@ window.Flow = (function () {
       }
       return top;
     };
-
-    const si = idx(start[0], start[1]), ei = idx(end[0], end[1]);
-    g[si] = 0;
-    f[si] = Math.abs(start[0] - end[0]) + Math.abs(start[1] - end[1]);
-    push(si);
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     while (heap.length) {
       const cur = pop();
-      if (cur === ei) break;
+      if (cur === ti) break;
       if (closed[cur]) continue;
       closed[cur] = 1;
-      const cc = cur % cols, cr = (cur / cols) | 0;
+      const cc = cur % W, cr = (cur / W) | 0;
       for (let d = 0; d < 4; d++) {
         const nc = cc + dirs[d][0], nr = cr + dirs[d][1];
-        if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
-        const ni = nr * cols + nc;
+        if (nc < 0 || nr < 0 || nc >= W || nr >= H) continue;
+        const ni = nr * W + nc;
         if (blocked[ni] || closed[ni]) continue;
-        const turn = dirTo[cur] >= 0 && dirTo[cur] !== d ? 0.45 : 0;
-        const ng = g[cur] + 1 + turn;
+        // 相邻网格点都在矩形边界上时，两点之间的开放线段仍可能横穿矩形内部
+        if (segBlocked([xs[cc], ys[cr]], [xs[nc], ys[nr]], rects)) continue;
+        const dx = Math.abs(xs[nc] - xs[cc]), dy = Math.abs(ys[nr] - ys[cr]);
+        const turn = dirTo[cur] >= 0 && dirTo[cur] !== d ? 4 : 0;
+        const ng = g[cur] + dx + dy + turn;
         if (ng < g[ni]) {
           g[ni] = ng;
-          f[ni] = ng + Math.abs(nc - end[0]) + Math.abs(nr - end[1]);
+          f[ni] = ng + Math.abs(xs[nc] - xs[ti % W]) + Math.abs(ys[nr] - ys[(ti / W) | 0]);
           came[ni] = cur;
           dirTo[ni] = d;
           push(ni);
         }
       }
     }
-    if (!isFinite(g[ei])) return null;
-    const cells = [];
-    let cur = ei;
-    while (cur !== -1 && cur !== si) { cells.push([cur % cols, (cur / cols) | 0]); cur = came[cur]; }
-    cells.push([si % cols, (si / cols) | 0]);
-    cells.reverse();
-    const pts = cells.map(([c, r]) => [minX + (c + 0.5) * cell, minY + (r + 0.5) * cell]);
-    return simplifyOrth(pts);
+    if (!isFinite(g[ti])) return null;
+    const pts = [];
+    let cur = ti;
+    while (cur !== -1 && cur !== si) {
+      pts.push([xs[cur % W], ys[(cur / W) | 0]]);
+      cur = came[cur];
+    }
+    pts.push([xs[si % W], ys[(si / W) | 0]]);
+    pts.reverse();
+    const out = [];
+    for (let i = 0; i < pts.length; i++) {
+      if (i > 0 && i < pts.length - 1) {
+        const a = pts[i - 1], b = pts[i], c = pts[i + 1];
+        if ((a[0] === b[0] && b[0] === c[0]) || (a[1] === b[1] && b[1] === c[1])) continue;
+      }
+      out.push(pts[i]);
+    }
+    return out;
   }
 
   function stepOut(P, side, d) {
@@ -267,12 +267,11 @@ window.Flow = (function () {
     return dedupe([[A[0], A[1]], [A[0], cy], [B[0], cy], [B[0], B[1]]]);
   }
 
-  // 自动选路入口：起点/终点先沿所选边退到块外，网格找路，最后垂直进入终点边
+  // 自动选路入口：起点/终点先沿所选边退到块外，Hanan 网格找路，最后垂直进入终点边
   function routeBetween(A, B, fromSide, toSide, obstacles) {
     const S = stepOut(A, fromSide, 16);
     const T = stepOut(B, toSide, 16);
-    const cell = U.clamp(Math.max(Math.abs(T[0] - S[0]), Math.abs(T[1] - S[1]), 240) / 40, 12, 22);
-    const mid = gridRoute(S, T, obstacles, Math.round(cell));
+    const mid = hananRoute(S, T, obstacles);
     if (!mid) return fallbackRoute(A, B, toSide, obstacles);
     return dedupe([[A[0], A[1]], ...mid, [B[0], B[1]]]);
   }
@@ -505,18 +504,26 @@ window.Flow = (function () {
     mousePoint = null;
     waypoints = [];
     linkFromSide = 'right';
+    freeMode = false;
   }
 
-  function beginLink(fromId) {
-    if (Store.state.linkFrom === fromId) { cancelLink(); return; }
+  function beginLink(fromId, free) {
+    if (Store.state.linkFrom === fromId && freeMode === !!free) { cancelLink(); return; }
     showDirPicker(fromId, side => {
       Store.state.linkFrom = fromId;
       linkFromSide = side;
       waypoints = [];
+      freeMode = !!free;
       updateLinkUI();
       Store.emit('change', {});
-      U.toast('已从「' + SIDE_NAME[side] + '」出发：点目标块选终点方向，点空白加折点（Esc 取消）');
-    }, '选择连线起点方向');
+      U.toast(freeMode
+        ? '自由轨迹：请先在空白处点出折点，再点目标块完成（Esc 取消）'
+        : '已从「' + SIDE_NAME[side] + '」出发：点目标块选终点方向，点空白加折点（Esc 取消）');
+    }, free ? '选择自由轨迹起点方向' : '选择连线起点方向');
+  }
+
+  function beginFreeLink(fromId) {
+    beginLink(fromId, true);
   }
 
   function cancelLink() {
@@ -528,6 +535,7 @@ window.Flow = (function () {
   function updateLinkUI() {
     const sc = $('#tl-scroll');
     sc.classList.toggle('link-mode', !!Store.state.linkFrom);
+    sc.classList.toggle('free-mode', !!Store.state.linkFrom && freeMode);
     U.$$('.source-hint').forEach(e => e.classList.remove('source-hint'));
     if (Store.state.linkFrom) {
       const src = U.$('.block[data-id="' + Store.state.linkFrom + '"]');
@@ -560,6 +568,10 @@ window.Flow = (function () {
     if (block) {
       const toId = block.dataset.id;
       if (toId === Store.state.linkFrom) { cancelLink(); return; }
+      if (freeMode && !waypoints.length) {
+        U.toast('自由轨迹：先点空白处加折点，再点目标块', 'err');
+        return;
+      }
       const dup = Store.links().find(l => l.from === Store.state.linkFrom && l.to === toId);
       if (dup) { U.toast('这条连线已经存在', 'err'); cancelLink(); return; }
       e.preventDefault();
@@ -623,7 +635,17 @@ window.Flow = (function () {
       if (Store.state.linkFrom) { cancelLink(); return; }
       const sel = Store.state.selection;
       if (sel && sel.type === 'block') {
-        beginLink(sel.id);
+        beginLink(sel.id, false);
+      } else {
+        U.toast('请先选中一个事件块作为连线起点');
+      }
+    });
+    const freeBtn = $('#tl-free-link');
+    if (freeBtn) freeBtn.addEventListener('click', () => {
+      if (Store.state.linkFrom) { cancelLink(); return; }
+      const sel = Store.state.selection;
+      if (sel && sel.type === 'block') {
+        beginFreeLink(sel.id);
       } else {
         U.toast('请先选中一个事件块作为连线起点');
       }
@@ -631,7 +653,7 @@ window.Flow = (function () {
   }
 
   return {
-    init, render, setPositions, beginLink, cancelLink, updateLinkUI, deleteLink,
+    init, render, setPositions, beginLink, beginFreeLink, cancelLink, updateLinkUI, deleteLink,
     // 供单元测试使用（纯函数）
     _test: { customPoints, tempPoints, floatingAnchor, tailToAnchor, routeBetween },
   };
