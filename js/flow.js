@@ -50,6 +50,28 @@ window.Flow = (function () {
     return [pa.x + pa.w / 2, pa.y + pa.h];
   }
 
+  /* ---------------- 浮动锚点（借鉴 draw.io / mxGraph 的连接点逻辑） ----------------
+     自由连线时，起点/终点不再锁死在事件块边的中点，而是沿所选边滑动：
+     先取“折点”在该边方向上的坐标，再夹到边的长度范围内（多退少补）。
+     这样最后一段直接对准边，不需要为了迁就中点额外拐一个弯。 */
+  function floatingAnchor(pa, side, toward) {
+    const [tx, ty] = toward;
+    if (side === 'left') return [pa.x, U.clamp(ty, pa.y, pa.y + pa.h)];
+    if (side === 'right') return [pa.x + pa.w, U.clamp(ty, pa.y, pa.y + pa.h)];
+    if (side === 'top') return [U.clamp(tx, pa.x, pa.x + pa.w), pa.y];
+    return [U.clamp(tx, pa.x, pa.x + pa.w), pa.y + pa.h];
+  }
+
+  // 最后一段：从最后一个折点垂直进入目标边（终点锚点已按折点方向浮动）
+  function tailToAnchor(L, B, toSide) {
+    if (toSide === 'left' || toSide === 'right') {
+      if (Math.abs(L[1] - B[1]) < 0.5) return [B];
+      return [[L[0], B[1]], B];
+    }
+    if (Math.abs(L[0] - B[0]) < 0.5) return [B];
+    return [[B[0], L[1]], B];
+  }
+
   /* ---------------- 折线工具 ---------------- */
   function dedupe(pts) {
     return pts.filter((p, i, arr) => i === 0 || p[0] !== arr[i - 1][0] || p[1] !== arr[i - 1][1]);
@@ -109,32 +131,29 @@ window.Flow = (function () {
     return dedupe([[ax, ay], [ax, cy], [bx, cy], [bx, by]]);
   }
 
-  // 自定义轨迹最后一段：折点 → 终点挂钩（保持横竖、垂直于终点方向）
-  function connectAnchor(L, T, side) {
-    const gap = 18;
-    if (side === 'left' || side === 'right') {
-      if (Math.abs(L[1] - T[1]) < 0.5) return [[T[0], T[1]]];
-      const cx = side === 'left' ? Math.min(L[0], T[0]) - gap : Math.max(L[0], T[0]) + gap;
-      return [[cx, L[1]], [cx, T[1]], [T[0], T[1]]];
-    }
-    if (Math.abs(L[0] - T[0]) < 0.5) return [[T[0], T[1]]];
-    const cy = side === 'top' ? Math.min(L[1], T[1]) - gap : Math.max(L[1], T[1]) + gap;
-    return [[L[0], cy], [T[0], cy], [T[0], T[1]]];
-  }
-
-  // 自定义轨迹：起点挂钩 → 折点 → 终点挂钩（严格按用户折点走）
+  // 自定义轨迹：起点浮动锚点 → 用户折点 → 终点浮动锚点
+  // 折点严格按用户点击走；只有首尾两小段由浮动锚点自动“多退少补”
   function customPoints(pa, pb, l) {
-    const A = anchorOf(pa, l.fromSide || 'right');
-    const B = anchorOf(pb, l.toSide || 'left');
+    const path = (l.path || []).map(w => Array.isArray(w) ? w : [w.x, w.y]);
+    const toSide = l.toSide || 'left';
+    const fromSide = l.fromSide || 'right';
+    if (!path.length) {
+      // 没有折点时退回自动路由（固定中点锚点）
+      return routeBetween(anchorOf(pa, fromSide), anchorOf(pb, toSide), toSide, []);
+    }
+    const A = floatingAnchor(pa, fromSide, path[0]);
     const pts = [A];
-    (l.path || []).forEach(w => pts.push([w[0], w[1]]));
-    connectAnchor(pts[pts.length - 1], B, l.toSide || 'left').forEach(p => pts.push(p));
+    path.forEach(w => pts.push([w[0], w[1]]));
+    const L = pts[pts.length - 1];
+    const B = floatingAnchor(pb, toSide, L);
+    tailToAnchor(L, B, toSide).forEach(p => pts.push(p));
     return dedupe(pts);
   }
 
-  // 连线模式临时预览：起点挂钩 → 折点 → 光标
+  // 连线模式临时预览：起点浮动锚点 → 折点 → 光标（横竖拐角）
   function tempPoints(pa, path, cursor) {
-    const pts = [anchorOf(pa, linkFromSide)];
+    const first = (path && path.length) ? path[0] : cursor;
+    const pts = [floatingAnchor(pa, linkFromSide, first)];
     (path || []).forEach(w => pts.push([w[0], w[1]]));
     pts.push(cornerOf(pts[pts.length - 1], cursor), [cursor.x, cursor.y]);
     return dedupe(pts);
@@ -377,6 +396,9 @@ window.Flow = (function () {
     Store.mutate('添加连线', () => { Store.links().push(l); });
     resetLinkState();
     updateLinkUI();
+    // mutate 触发重绘时连线模式还未退出，会把临时虚线一起画出来；
+    // 这里在状态清空后再触发一次重绘，确保虚线消失
+    Store.emit('change', {});
     U.toast('连线完成' + (l.path ? '（已保存自定义轨迹）' : '') + '；双击标注可编辑', 'ok');
   }
 
@@ -458,5 +480,9 @@ window.Flow = (function () {
     });
   }
 
-  return { init, render, setPositions, beginLink, cancelLink, updateLinkUI, deleteLink };
+  return {
+    init, render, setPositions, beginLink, cancelLink, updateLinkUI, deleteLink,
+    // 供单元测试使用（纯函数）
+    _test: { customPoints, tempPoints, floatingAnchor, tailToAnchor, routeBetween },
+  };
 })();
