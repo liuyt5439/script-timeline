@@ -1,0 +1,4 @@
+interface:
+  display_name: "剧本时间轴维护"
+  short_description: "安全规划、修改、验证并交接剧本时间轴项目的维护工作流"
+  default_prompt: "使用 $script-timeline-maintainer 审计当前状态，并只执行已经明确的实施切片。"
