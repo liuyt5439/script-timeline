@@ -2,13 +2,13 @@
 
 状态：DECIDED
 负责范围：当前事实、已知风险、当前阶段与下一步
-最后核对：2026-09-06 / Harness 发布工作树（基于 `18da56c`）
+最后核对：2026-09-06 / Harness 内容提交 `a2e7d9f`
 权威来源：本文件
 
 ## 当前基线
 
 - 重构前代码基线：`18da56c`，保留在 Git 历史中，不删除、不重写。
-- Harness 将作为独立提交并入原私有仓库 `liuyt5439/script-timeline` 的 `main`。
+- Harness 已通过内容提交 `a2e7d9f` 并入原私有仓库 `liuyt5439/script-timeline` 的 `main`。
 - `package.json` 仍为 1.3.1；发布版本唯一来源尚未决定。
 - 技术栈：原生 HTML/CSS/JavaScript，Electron 31，本地 JSON/localStorage。
 - 已有时间轴、资料库、大纲、正文、便签、项目面板、修改包和 escape 引擎。
@@ -28,4 +28,4 @@
 
 ## Git 权限
 
-用户已明确授权将本次 Harness 提交并推送到原私有仓库；授权仅覆盖 000 记录列出的 Harness、工程文档和 README 测试说明，不覆盖产品代码或后续 001 重构。
+本次 Harness 已按用户授权提交并推送。该授权仅覆盖 000 记录列出的 Harness、工程文档、README 测试说明及发布状态登记，不覆盖产品代码或后续 001 重构。

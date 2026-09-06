@@ -77,6 +77,6 @@ Skill 初始化器因最初的中文 UI 短描述不足 25 字而只生成了骨
 
 ## Git 授权
 
-用户已明确授权将本次 Harness 提交并推送到原仓库。已核实远端 `liuyt5439/script-timeline` 为 `PRIVATE`，默认分支为 `main`。
+用户已明确授权将本次 Harness 提交并推送到原仓库。已核实远端 `liuyt5439/script-timeline` 为 `PRIVATE`，默认分支为 `main`。Harness 内容提交为 `a2e7d9f`，已成功推送。
 
 发布策略：保留 `18da56c` 作为重构前代码基线，不删除、不重写历史；本记录所列 Harness 和工程文档作为独立提交叠加其上。不另建仓库，不包含产品代码改动，也不自动授权后续 001 重构提交。

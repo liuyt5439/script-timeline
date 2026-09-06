@@ -5,7 +5,7 @@
 
 | 编号 | 状态 | 标题 | 基线 | 结果/下一步 |
 |---|---|---|---|---|
-| [000](000-project-harness.md) | DONE | 项目级 Codex Harness | `18da56c` | 验收通过；授权作为独立提交推送到原私有仓库 |
+| [000](000-project-harness.md) | DONE | 项目级 Codex Harness | `18da56c` | 验收通过；内容提交 `a2e7d9f` 已推送到原私有仓库 |
 | [001](001-baseline-and-data-safety.md) | OPEN | 基线与数据安全准备 | `18da56c` | 补齐夹具、复现、范围与回滚后再转 IMPLEMENTABLE |
 
 ## 当前记录
