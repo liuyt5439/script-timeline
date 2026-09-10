@@ -1,7 +1,7 @@
 # 改动记录索引
 
 状态：DECIDED
-最后核对：2026-09-10 / working tree
+最后核对：2026-09-10 / 基线内容提交 `933f37a`
 
 | 编号 | 状态 | 标题 | 基线 | 结果/下一步 |
 |---|---|---|---|---|
@@ -21,7 +21,7 @@
 | [013](013-gap-pos-time-semantics.md) | OPEN | gap/pos 最终时间语义裁决 | `62b9068` + 001–012 working tree | 延后决策证据；Q1–Q10 不构成当前待办，裁决前不得改变持久化意义 |
 | [014](014-harness-hardening.md) | DONE | Harness 精修（声明位、记录质量、文档地图、单一权威） | `62b9068` + 001–013 working tree | 审计器 16 PASS/0 WARN（`-Strict` 亦绿）；自测 21 条；规则收敛到 AGENTS.md |
 | [015](015-harness-v2-rebuild.md) | DONE | Harness V2 重建 | `62b9068` + 001–014 working tree | 权威链、阶段/任务关系、历史定位、机器守卫与冷启动验收完成 |
-| [016](016-harness-v2-acceptance-cleanup.md) | DONE | Harness V2 验收修正与基线提交 | `62b9068` + 001–015 working tree | 空闲态收尾与递归地图可达性已修正；12 组完整检查全过，待本地基线提交 |
+| [016](016-harness-v2-acceptance-cleanup.md) | DONE | Harness V2 验收修正与基线提交 | `62b9068` + 001–015 working tree | 空闲态收尾与递归地图可达性已修正；12 组完整检查全过；基线提交 `933f37a` |
 
 ## 导航说明
 
