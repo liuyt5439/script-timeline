@@ -1,0 +1,12 @@
+{
+  "type": "change-package",
+  "version": 1,
+  "files": {
+    "fixture-file": {
+      "id": "fixture-file",
+      "name": "正文",
+      "beats": {"modified": [{"id":"fixture-beat","old":{"id":"fixture-beat","pos":0,"gap":null,"label":"开始"},"new":{"id":"fixture-beat","pos":0,"gap":null,"label":"中途已改"}}]},
+      "escape": {"old":"null","new":"{not-json"}
+    }
+  }
+}

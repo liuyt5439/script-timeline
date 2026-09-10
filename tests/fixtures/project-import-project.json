@@ -1,0 +1,4 @@
+{
+  "projectExport": true, "version": 2, "id": "source-project-id", "name": "导入项目夹具", "color": "#765432", "folders": [],
+  "files": [{ "id": "import-file", "name": "导入正文", "engine": "timeline", "timeline": { "beats": [{ "id": "import-beat", "pos": 0, "gap": null }] }, "tracks": [{ "id": "import-track", "name": "线", "laneH": 88, "laneW": 180, "timeScale": 1 }], "blocks": [{ "id": "import-block", "trackId": "import-track", "html": "<p>项目正文</p>", "refs": ["ref-import"], "yOff": 17 }], "links": [], "document": { "html": "" }, "notes": [], "unknownFile": "keep" }], "library": { "categories": [], "entries": [] }, "outline": { "nodes": [] }, "unknownProject": true
+}

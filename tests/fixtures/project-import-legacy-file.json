@@ -1,0 +1,5 @@
+{
+  "version": 1, "meta": { "title": "旧单文件夹具" }, "timeline": { "beats": [{ "id": "legacy-beat", "pos": 0, "gap": null }] },
+  "tracks": [{ "id": "legacy-track", "name": "旧线", "laneH": 77, "laneW": 177, "timeScale": 1 }],
+  "blocks": [{ "id": "legacy-block", "trackId": "legacy-track", "html": "<p>旧正文</p>", "refs": ["legacy-ref"], "yOff": 9 }], "links": [], "document": { "html": "" }, "notes": []
+}

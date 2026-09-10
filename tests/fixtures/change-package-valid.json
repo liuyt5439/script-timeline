@@ -1,0 +1,31 @@
+{
+  "type": "change-package",
+  "version": 1,
+  "files": {
+    "fixture-file": {
+      "id": "fixture-file",
+      "name": "正文",
+      "beats": {"modified": [{"id":"fixture-beat","old":{"id":"fixture-beat","pos":0,"gap":null,"label":"开始"},"new":{"id":"fixture-beat","pos":0,"gap":null,"label":"导入节拍"}}]},
+      "blocks": {"modified": [{"id":"fixture-block","old":{"id":"fixture-block","trackId":"fixture-track","title":"正文保留","html":"<p>固定正文</p>","start":0,"end":1,"refs":["fixture-ref"],"yOff":13},"new":{"id":"fixture-block","trackId":"fixture-track","title":"导入正文","html":"<p>导入正文</p>","start":0,"end":1,"refs":["fixture-ref"],"yOff":13}}]},
+      "document": {"old":"<p>固定文档</p>","new":"<p>导入文档</p>"}
+    },
+    "pkg-file": {
+      "id": "pkg-file",
+      "name": "新增正文",
+      "addedFile": true,
+      "full": {
+        "id": "pkg-file",
+        "name": "新增正文",
+        "engine": "timeline",
+        "timeline": {"beats": [], "zoom": 1},
+        "tracks": [],
+        "blocks": [],
+        "links": [],
+        "document": {"html": "<p>新增文件正文</p>"},
+        "notes": []
+      }
+    }
+  },
+  "library": {"categories": {"added": [{"id":"pkg-category","name":"导入分类","icon":"📦"}]}, "entries": {"added": [{"id":"pkg-entry","categoryId":"pkg-category","name":"导入资料","template":"","fields":[],"html":"","tags":[],"refs":[],"status":"草稿","summary":""}]}},
+  "outline": {"nodes": {"added": [{"id":"pkg-outline","parent":null,"type":"beat","title":"导入大纲","summary":"","color":"","sort":0}]}}
+}

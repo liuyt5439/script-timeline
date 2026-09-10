@@ -530,7 +530,7 @@ window.App = (function () {
     const inInput = document.activeElement && (document.activeElement.tagName === 'INPUT' || document.activeElement.tagName === 'TEXTAREA' || document.activeElement.tagName === 'SELECT');
     const ctrl = e.ctrlKey || e.metaKey;
 
-    if (ctrl && e.key === 's') { e.preventDefault(); Store.save(); U.toast('已保存', 'ok'); return; }
+    if (ctrl && e.key === 's') { e.preventDefault(); if (Store.save()) U.toast('已保存', 'ok'); return; }
     if (ctrl && e.key === 'z') {
       if (editable) return;
       e.preventDefault();
@@ -754,7 +754,7 @@ window.App = (function () {
   function bindToolbar() {
     $('#btn-undo').addEventListener('click', () => Store.undo());
     $('#btn-redo').addEventListener('click', () => Store.redo());
-    $('#btn-save').addEventListener('click', () => { Store.save(); U.toast('已保存', 'ok'); });
+    $('#btn-save').addEventListener('click', () => { if (Store.save()) U.toast('已保存', 'ok'); });
     $('#btn-export').addEventListener('click', e => {
       exportMenu(e.clientX, e.clientY);
     });

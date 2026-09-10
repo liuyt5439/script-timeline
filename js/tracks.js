@@ -273,6 +273,14 @@ window.Tracks = (function () {
       const ppu = Timeline.pxPerUnit();
       const maxU = Store.timelineExtent() + 2;
       el.classList.add('dragging');
+      let finished = false, canceled = false;
+      let lastShifted = null;
+      const origElStyle = {
+        left: el.style.left,
+        top: el.style.top,
+        width: el.style.width,
+        height: el.style.height
+      };
 
       // 上下拖动 = 调整所在道（手动排道，方便把排太紧的事件分开、看清连线）
       const tr = Store.trackOf(b.trackId);
@@ -302,6 +310,10 @@ window.Tracks = (function () {
         vIndex = vGroup.indexOf(b);
         vOrig = vGroup.map(gb => gb.yOff || 0);
       }
+      const origVGroupStyles = !vMode ? vGroup.map(gb => {
+        const gel = U.$('.block[data-id="' + gb.id + '"]');
+        return { gel, top: gel ? gel.style.top : '' };
+      }) : [];
 
       // 拖动模式：ripple（默认，动点并带动后点整体平移）| linked（旧联动 roll）| independent（只动块）
       // 按住 Shift 临时切换到另一种模式
@@ -322,6 +334,34 @@ window.Tracks = (function () {
           if (i === 0) { anchor = null; anchorEl = null; }
         }
       }
+      const origAnchorStyle = (stretchMode && anchor && anchorEl)
+        ? anchorEl.style[vMode ? 'top' : 'left']
+        : null;
+
+      const restoreDOM = () => {
+        el.style.left = origElStyle.left;
+        el.style.top = origElStyle.top;
+        el.style.width = origElStyle.width;
+        el.style.height = origElStyle.height;
+        if (anchorEl && origAnchorStyle != null) {
+          anchorEl.style[vMode ? 'top' : 'left'] = origAnchorStyle;
+        }
+        origVGroupStyles.forEach(({ gel, top }) => {
+          if (gel) gel.style.top = top;
+        });
+        Flow.render();
+      };
+
+      const cleanup = restore => {
+        if (finished) return false;
+        finished = true;
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        document.removeEventListener('keydown', keydown);
+        el.classList.remove('dragging');
+        if (restore) restoreDOM();
+        return true;
+      };
 
       const move = ev => {
         let s = origStart + geom().clientDelta(ev, startClient) / ppu;
@@ -344,10 +384,10 @@ window.Tracks = (function () {
         } else {
           const dPx = geom().crossDelta(ev, vStartCross);
           const shifted = distributeYOff(vOrig, vIndex, dPx);
+          lastShifted = shifted;
           vGroup.forEach((gb, j) => {
             if (j < vIndex) return;
             const no = shifted[j];
-            gb.yOff = no;
             const info = vLaneMap[gb.trackId];
             const ln = (info && info.assign[gb.id] != null) ? info.assign[gb.id] : 0;
             const gel = U.$('.block[data-id="' + gb.id + '"]');
@@ -360,9 +400,6 @@ window.Tracks = (function () {
         Flow.render();
       };
       const up = ev => {
-        document.removeEventListener('mousemove', move);
-        document.removeEventListener('mouseup', up);
-        el.classList.remove('dragging');
         let s = origStart + geom().clientDelta(ev, startClient) / ppu;
         if (!ev.altKey) s = Math.round(s * 20) / 20;
         s = U.clamp(s, 0, maxU - dur);
@@ -370,6 +407,9 @@ window.Tracks = (function () {
         const laneChanged = vMode && tl !== curLane;
         const dPx = vMode ? 0 : geom().crossDelta(ev, vStartCross);
         const yChanged = !vMode && Math.abs(dPx) > 1;
+
+        if (!cleanup(false) || canceled) return;
+
         const label = yChanged
           ? (vGroup.length > 1 ? '等距拉开选中事件块' : '调整事件块上下位置')
           : (laneChanged ? '移动事件块 / 调整排道' : (stretchMode && anchor ? '联动移动时间点' : '移动事件块'));
@@ -381,7 +421,7 @@ window.Tracks = (function () {
               if (timeChanged) Store.moveBeat(anchor.id, anchor.pos + (s - origStart), dragMode);
               if (laneChanged) b.lane = tl;
               if (yChanged) {
-                const shifted = distributeYOff(vOrig, vIndex, dPx);
+                const shifted = lastShifted || distributeYOff(vOrig, vIndex, dPx);
                 vGroup.forEach((gb, j) => {
                   if (j < vIndex) return;
                   gb.yOff = Math.round(shifted[j]);
@@ -389,7 +429,7 @@ window.Tracks = (function () {
               }
             });
           } else {
-            Flow.render();
+            restoreDOM();
           }
         } else {
           const timeChanged = Math.abs(s - origStart) > 0.001;
@@ -398,7 +438,7 @@ window.Tracks = (function () {
               if (timeChanged) Store.setBlockSpanRipple(b, s, s + dur);
               if (laneChanged) b.lane = tl;
               if (yChanged) {
-                const shifted = distributeYOff(vOrig, vIndex, dPx);
+                const shifted = lastShifted || distributeYOff(vOrig, vIndex, dPx);
                 vGroup.forEach((gb, j) => {
                   if (j < vIndex) return;
                   gb.yOff = Math.round(shifted[j]);
@@ -406,12 +446,19 @@ window.Tracks = (function () {
               }
             });
           } else {
-            Flow.render();
+            restoreDOM();
           }
         }
       };
+      const keydown = ev => {
+        if (ev.key !== 'Escape') return;
+        canceled = true;
+        cleanup(true);
+        ev.preventDefault();
+      };
       document.addEventListener('mousemove', move);
       document.addEventListener('mouseup', up);
+      document.addEventListener('keydown', keydown);
     });
 
     // 边缘缩放（横向=左右，纵向=上下）

@@ -304,24 +304,48 @@ window.Timeline = (function () {
       });
       band.addEventListener('mousedown', e => {
         if (e.button !== 0) return;
+        if (g.locked) return;
         e.preventDefault();
         e.stopPropagation();
         const sx = vMode ? e.clientY : e.clientX;
         const start = first.pos;
+        const axisProp = vMode ? 'top' : 'left';
+        const originalAxis = band.style[axisProp];
+        const originalOpacity = band.style.opacity;
+        let finalDelta = 0;
+        let finished = false;
         const move = ev => {
           const d = ((vMode ? ev.clientY : ev.clientX) - sx) / ppu;
+          finalDelta = d;
           band.style.opacity = '.6';
           // 预览：组整体平移 = 修改组前 gap
-          band.style[vMode ? 'top' : 'left'] = ((start + d) * ppu) + 'px';
+          band.style[axisProp] = ((start + d) * ppu) + 'px';
         };
-        const up = ev => {
+        const cleanup = restore => {
+          if (finished) return false;
+          finished = true;
           document.removeEventListener('mousemove', move);
           document.removeEventListener('mouseup', up);
-          const d = ((vMode ? ev.clientY : ev.clientX) - sx) / ppu;
-          Store.mutate('平移节点分组', () => Store.moveBeatGroup(g.id, d));
+          document.removeEventListener('keydown', keydown);
+          if (restore) {
+            band.style[axisProp] = originalAxis;
+            band.style.opacity = originalOpacity;
+          }
+          return true;
+        };
+        const up = ev => {
+          if (Math.abs(finalDelta) < 1e-9) { cleanup(true); return; }
+          if (!cleanup(false)) return;
+          Store.mutate('平移节点分组', () => Store.moveBeatGroup(g.id, finalDelta));
+        };
+        const keydown = ev => {
+          if (ev.key !== 'Escape') return;
+          cleanup(true);
+          ev.preventDefault();
         };
         document.addEventListener('mousemove', move);
         document.addEventListener('mouseup', up);
+        document.addEventListener('keydown', keydown);
       });
       band.addEventListener('contextmenu', e => {
         e.preventDefault();
@@ -419,6 +443,8 @@ window.Timeline = (function () {
       const sorted = Store.beats().slice().sort((a, b) => a.pos - b.pos);
       const i = sorted.findIndex(x => x.id === beat.id);
       const mode = Store.state.beatMode;
+      // 原点与 independent 模式没有可提交的时间移动；仍保留选择行为，但不启动拖动会话。
+      if (i === 0 || mode === 'independent') return;
       const minGap = Store.MIN_GAP || 0.06;
       const lo = i > 0 ? sorted[i - 1].pos + minGap : (mode === 'ripple' ? beat.pos : -Infinity);
       const hi = (mode === 'linked' && i < sorted.length - 1) ? sorted[i + 1].pos - minGap : Infinity;
@@ -426,15 +452,44 @@ window.Timeline = (function () {
       const origPos = sorted.map(x => x.pos);
       const ppu = pxPerUnit();
       let moved = false;
+      let finalPos = startPos;
+      let canceled = false;
+      let finished = false;
+      const axisProp = vMode ? 'top' : 'left';
+      const previewMarkers = new Map();
+      const rememberMarker = marker => {
+        if (marker && !previewMarkers.has(marker)) previewMarkers.set(marker, marker.style[axisProp]);
+        return marker;
+      };
+      rememberMarker(m);
+      if (mode === 'ripple') {
+        for (let k = i; k < sorted.length; k++) {
+          rememberMarker(U.$(vMode ? '.vbeat-marker[data-id="' + sorted[k].id + '"]' : '.beat-marker[data-id="' + sorted[k].id + '"]'));
+        }
+      }
+      const restorePreview = () => {
+        previewMarkers.forEach((value, marker) => { marker.style[axisProp] = value; });
+      };
+      const cleanup = restore => {
+        if (finished) return false;
+        finished = true;
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        document.removeEventListener('keydown', keydown);
+        if (restore) restorePreview();
+        hideDragBubble();
+        return true;
+      };
       const move = ev => {
         const du = geom.clientDelta(ev, geom.clientPos(e)) / ppu;
         const np = U.clamp(startPos + du, lo, hi);
+        finalPos = np;
         m.style[vMode ? 'top' : 'left'] = (np * ppu) + 'px';
         // ripple：被拖点及之后所有点整体平移（预览）
         if (mode === 'ripple') {
           for (let k = i; k < sorted.length; k++) {
             const mk = U.$(vMode ? '.vbeat-marker[data-id="' + sorted[k].id + '"]' : '.beat-marker[data-id="' + sorted[k].id + '"]');
-            if (mk) mk.style[vMode ? 'top' : 'left'] = ((origPos[k] + (np - startPos)) * ppu) + 'px';
+            if (mk) { rememberMarker(mk); mk.style[axisProp] = ((origPos[k] + (np - startPos)) * ppu) + 'px'; }
           }
         }
         showDragBubble(ev, np, startPos, i, mode);
@@ -442,16 +497,20 @@ window.Timeline = (function () {
         ev.preventDefault();
       };
       const up = ev => {
-        document.removeEventListener('mousemove', move);
-        document.removeEventListener('mouseup', up);
-        hideDragBubble();
-        if (moved) {
-          const target = startPos + geom.clientDelta(ev, geom.clientPos(e)) / ppu;
-          Store.mutate('移动时间点', () => Store.moveBeat(beat.id, target, mode));
+        if (!cleanup(false) || canceled) return;
+        if (moved && Math.abs(finalPos - startPos) >= 1e-9) {
+          Store.mutate('移动时间点', () => Store.moveBeat(beat.id, finalPos, mode));
         }
+      };
+      const keydown = ev => {
+        if (ev.key !== 'Escape') return;
+        canceled = true;
+        cleanup(true);
+        ev.preventDefault();
       };
       document.addEventListener('mousemove', move);
       document.addEventListener('mouseup', up);
+      document.addEventListener('keydown', keydown);
     });
 
     grab.addEventListener('dblclick', e => {

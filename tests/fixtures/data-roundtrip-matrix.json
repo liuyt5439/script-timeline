@@ -1,0 +1,12 @@
+{
+  "version": 2, "matrixUnknown": "workspace", "projects": [{
+    "id": "matrix-project", "name": "矩阵夹具", "projectUnknown": { "marker": "observed", "nested": [1, 2] }, "files": [{
+      "id": "matrix-file", "name": "正文", "engine": "timeline", "fileUnknown": { "marker": "observed", "nested": [3, 4] },
+      "timeline": { "beats": [{ "id": "matrix-beat", "pos": 0, "gap": 1, "label": "开始", "beatUnknown": 11 }, { "id": "matrix-beat-2", "pos": 1, "gap": null, "label": "结束" }] },
+      "tracks": [{ "id": "matrix-track", "name": "线", "laneH": 81, "laneW": 181, "timeScale": 1 }],
+      "blocks": [{ "id": "matrix-block", "trackId": "matrix-track", "type": "event", "title": "矩阵块一", "html": "<p>矩阵正文</p>", "start": 0.1, "end": 0.5, "duration": 0.4, "beatId": "matrix-beat", "offset": 0.3, "tags": ["矩阵"], "refs": ["matrix-ref"], "yOff": 19, "blockUnknown": true }, { "id": "matrix-block-2", "trackId": "matrix-track", "type": "event", "title": "矩阵块二", "html": "<p>二</p>", "start": 1.1, "end": 1.5, "duration": 0.4, "beatId": "matrix-beat-2", "offset": 0.3, "tags": [], "refs": [], "yOff": 0 }],
+      "links": [{ "id": "matrix-link", "from": "matrix-block", "to": "matrix-block-2", "label": "手工连线", "fromSide": "right", "toSide": "left", "path": [[10, 20], [30, 40]] }],
+      "document": { "html": "<p>文档</p>" }, "notes": [{ "id": "matrix-note", "html": "<p>便签</p>", "x": 3, "y": 4 }]
+    }], "library": { "categories": [], "entries": [] }, "outline": { "nodes": [] }
+  }], "activeProjectId": "matrix-project", "activeFileId": "matrix-file"
+}

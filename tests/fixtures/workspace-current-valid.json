@@ -1,0 +1,21 @@
+{
+  "version": 2,
+  "meta": { "fixture": "current-valid" },
+  "projects": [{
+    "id": "fixture-project",
+    "name": "兼容夹具",
+    "color": "#123456",
+    "folders": [],
+    "files": [{
+      "id": "fixture-file",
+      "name": "正文",
+      "engine": "timeline",
+      "timeline": { "beats": [{ "id": "fixture-beat", "pos": 0, "gap": null, "label": "开始" }], "zoom": 1 },
+      "tracks": [{ "id": "fixture-track", "name": "主线", "laneH": 91, "laneW": 211, "timeScale": 1 }],
+      "blocks": [{ "id": "fixture-block", "trackId": "fixture-track", "title": "正文保留", "html": "<p>固定正文</p>", "start": 0, "end": 1, "refs": ["fixture-ref"], "yOff": 13 }],
+      "links": [], "document": { "html": "<p>固定文档</p>" }, "notes": []
+    }],
+    "library": { "categories": [], "entries": [] }, "outline": { "nodes": [] }
+  }],
+  "activeProjectId": "fixture-project", "activeFileId": "fixture-file"
+}

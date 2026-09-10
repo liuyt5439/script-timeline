@@ -1064,6 +1064,17 @@ window.Store = (function () {
   }
 
   // 导出当前文件（兼容旧格式，可再导入）
+  const PROJECT_EXPORT_KEYS = new Set(['projectExport','version','id','name','color','folders','files','library','outline','updatedAt']);
+  const FILE_EXPORT_KEYS = new Set(['version','id','name','folderId','tags','meta','timeline','tracks','blocks','links','document','notes','engine','escape','anchorCenter']);
+  function copyExtensions(source, target, known) {
+    Object.keys(source || {}).forEach(k => {
+      if (!known.has(k) && k !== '__proto__' && k !== 'prototype' && k !== 'constructor') {
+        target[k] = JSON.parse(JSON.stringify(source[k]));
+      }
+    });
+    return target;
+  }
+
   function exportJSON() {
     const f = activeFile();
     const obj = {
@@ -1078,7 +1089,7 @@ window.Store = (function () {
       engine: f.engine || 'timeline',
       escape: f.escape || null,
     };
-    return JSON.stringify(obj, null, 2);
+    return JSON.stringify(copyExtensions(f, obj, FILE_EXPORT_KEYS), null, 2);
   }
 
   // 导出整个工作区（多项目 + 全部内容）
@@ -1090,7 +1101,7 @@ window.Store = (function () {
   function exportProjectJSON() {
     const ap = activeProject();
     if (!ap) return null;
-    return JSON.stringify({
+    const obj = {
       projectExport: true,
       version: 2,
       name: ap.name,
@@ -1099,52 +1110,87 @@ window.Store = (function () {
       files: ap.files,
       library: ap.library,
       outline: ap.outline,
-    }, null, 2);
+    };
+    return JSON.stringify(copyExtensions(ap, obj, PROJECT_EXPORT_KEYS), null, 2);
   }
 
   // 导入项目文件：作为新项目加入工作区
   function importJSON(text) {
-    const p = JSON.parse(text);
-    // 项目级导出：直接还原整个项目
-    if (p && p.projectExport) {
-      const name = p.name || '导入的项目';
-      const proj = {
-        id: U.uid('p'), name: name, color: p.color || PROJECT_COLORS[state.workspace.projects.length % PROJECT_COLORS.length],
-        folders: Array.isArray(p.folders) ? p.folders : [],
-        files: Array.isArray(p.files) ? p.files.map(f => normalize(f)) : [emptyFile(name)],
-        library: normalizeLibrary(p.library),
-        outline: normalizeOutline(p.outline),
-      };
+    let p;
+    try { p = JSON.parse(text); } catch (e) { throw new Error('项目 JSON 无法解析：' + e.message); }
+    if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('不是有效的项目文件');
+    const source = JSON.parse(JSON.stringify(p));
+    const candidate = JSON.parse(JSON.stringify(state.workspace));
+    const index = candidate.projects.length;
+    let proj;
+    if (source.projectExport) {
+      if ('files' in source && !Array.isArray(source.files)) throw new Error('项目 files 必须是数组');
+      const name = source.name || '导入的项目';
+      proj = { id: U.uid('p'), name, color: source.color || PROJECT_COLORS[index % PROJECT_COLORS.length],
+        folders: Array.isArray(source.folders) ? source.folders : [],
+        files: Array.isArray(source.files) ? source.files.map(f => {
+          if (!f || typeof f !== 'object' || Array.isArray(f)) throw new Error('项目文件结构无效');
+          return normalize(f);
+        }) : [emptyFile(name)], library: normalizeLibrary(source.library), outline: normalizeOutline(source.outline) };
+      copyExtensions(source, proj, PROJECT_EXPORT_KEYS);
       if (!proj.files.length) proj.files.push(emptyFile(name));
-      state.workspace.projects.push(proj);
-      setActiveFile(proj.files[0].id, proj.id);
-      flushSave();
-      return proj;
+    } else {
+      if (!Array.isArray(source.tracks) || !Array.isArray(source.blocks)) throw new Error('不是有效的项目文件');
+      const name = (source.meta && source.meta.title) || '导入的项目';
+      const f = emptyFile(name); Object.assign(f, normalize(source));
+      proj = { id: U.uid('p'), name, color: PROJECT_COLORS[index % PROJECT_COLORS.length], folders: [], files: [f], library: normalizeLibrary(), outline: normalizeOutline() };
     }
-    if (!p || !Array.isArray(p.tracks) || !Array.isArray(p.blocks)) {
-      throw new Error('不是有效的项目文件');
-    }
-    const name = (p.meta && p.meta.title) || '导入的项目';
-    const f = emptyFile(name);
-    Object.assign(f, normalize(p));
-    const proj = {
-      id: U.uid('p'), name: name, color: PROJECT_COLORS[state.workspace.projects.length % PROJECT_COLORS.length],
-      folders: [], files: [f], library: normalizeLibrary(), outline: normalizeOutline(),
-    };
-    state.workspace.projects.push(proj);
-    setActiveFile(f.id, proj.id);
-    flushSave();
+    candidate.projects.push(proj);
+    candidate.activeProjectId = proj.id;
+    candidate.activeFileId = proj.files[0].id;
+    let serialized;
+    try { serialized = JSON.stringify(candidate); } catch (e) { throw new Error('项目导入预检失败：' + e.message); }
+    try { localStorage.setItem(WS_KEY, serialized); }
+    catch (e) { U.toast('导入失败：' + e.message, 'err'); throw new Error('项目导入保存失败：' + e.message); }
+    setWorkspace(candidate);
     return proj;
   }
 
   // 导入整个工作区（替换）
-  function importWorkspaceJSON(text) {
-    const ws = JSON.parse(text);
-    if (!ws || !Array.isArray(ws.projects)) {
+  function validateWorkspaceImportShape(ws) {
+    if (!ws || typeof ws !== 'object' || Array.isArray(ws) || !Array.isArray(ws.projects)) {
       throw new Error('不是有效的工作区文件');
     }
-    setWorkspace(ws);
-    flushSave();
+    if (!ws.projects.length) throw new Error('工作区至少需要一个项目');
+    ws.projects.forEach((p, i) => {
+      if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('项目 #' + (i + 1) + ' 结构无效');
+      if ('files' in p && !Array.isArray(p.files)) throw new Error('项目 #' + (i + 1) + ' 的 files 必须是数组');
+      (p.files || []).forEach((f, j) => {
+        if (!f || typeof f !== 'object' || Array.isArray(f)) throw new Error('项目 #' + (i + 1) + ' 的文件 #' + (j + 1) + ' 结构无效');
+      });
+    });
+  }
+
+  // 只在副本上规范化；此阶段不触碰当前工作区、历史或存储。
+  function prepareWorkspaceImport(text) {
+    let parsed;
+    try { parsed = JSON.parse(text); } catch (e) { throw new Error('工作区 JSON 无法解析：' + e.message); }
+    validateWorkspaceImportShape(parsed);
+    let candidate;
+    try {
+      candidate = normalizeWorkspace(JSON.parse(JSON.stringify(parsed)));
+      validateWorkspaceImportShape(candidate);
+      return { candidate, serialized: JSON.stringify(candidate) };
+    } catch (e) {
+      throw new Error('工作区预检失败：' + e.message);
+    }
+  }
+
+  function importWorkspaceJSON(text) {
+    const prepared = prepareWorkspaceImport(text);
+    try {
+      localStorage.setItem(WS_KEY, prepared.serialized);
+    } catch (e) {
+      U.toast('导入失败：' + e.message, 'err');
+      throw new Error('工作区导入保存失败：' + e.message);
+    }
+    setWorkspace(prepared.candidate);
+    return true;
   }
 
   /* ---------------- 本次编辑修改包（多人协作） ----------------
@@ -1303,11 +1349,23 @@ window.Store = (function () {
     });
   }
 
-  function applyChangePackage(pkg) {
-    if (!pkg || pkg.type !== 'change-package') throw new Error('不是有效的修改包文件');
-    const ap = activeProject();
-    if (!ap) throw new Error('当前没有可用的项目');
-    const report = { applied: [], conflicts: [], skipped: [], addedFiles: [] };
+  function validateChangePackageEnvelope(pkg) {
+    if (!pkg || typeof pkg !== 'object' || Array.isArray(pkg) || pkg.type !== 'change-package') {
+      throw new Error('不是有效的修改包文件');
+    }
+    if ('files' in pkg && (!pkg.files || typeof pkg.files !== 'object' || Array.isArray(pkg.files))) {
+      throw new Error('修改包 files 必须是对象');
+    }
+    if ('library' in pkg && (!pkg.library || typeof pkg.library !== 'object' || Array.isArray(pkg.library))) {
+      throw new Error('修改包 library 结构无效');
+    }
+    if ('outline' in pkg && (!pkg.outline || typeof pkg.outline !== 'object' || Array.isArray(pkg.outline))) {
+      throw new Error('修改包 outline 结构无效');
+    }
+  }
+
+  // 只在指定项目副本上执行应用逻辑；调用方负责事务提交。
+  function applyChangePackageToProject(ap, pkg, report) {
     const fileKeys = { beats: '时间节点', tracks: '剧情线', blocks: '事件块', links: '连线', notes: '便签' };
 
     Object.keys(pkg.files || {}).forEach(fid => {
@@ -1372,6 +1430,16 @@ window.Store = (function () {
       const ol = ap.outline || (ap.outline = { nodes: [] });
       applyDiff(ol.nodes, pkg.outline.nodes, '大纲节点', report);
     }
+    return report;
+  }
+
+  function applyChangePackage(pkg) {
+    // 保留公开旧入口的兼容边界；严格包络校验只属于用户文本导入事务。
+    if (!pkg || pkg.type !== 'change-package') throw new Error('不是有效的修改包文件');
+    const ap = activeProject();
+    if (!ap) throw new Error('当前没有可用的项目');
+    const report = { applied: [], conflicts: [], skipped: [], addedFiles: [] };
+    applyChangePackageToProject(ap, pkg, report);
     touch();
     emit('workspace', state.workspace);
     emit('lib', {});
@@ -1379,7 +1447,38 @@ window.Store = (function () {
   }
 
   function applyChangePackageFromText(text) {
-    return applyChangePackage(JSON.parse(text));
+    let pkg;
+    try { pkg = JSON.parse(text); } catch (e) { throw new Error('修改包 JSON 无法解析：' + e.message); }
+    validateChangePackageEnvelope(pkg);
+    const current = state.workspace;
+    const candidate = JSON.parse(JSON.stringify(current));
+    const ap = candidate.projects.find(x => x.id === candidate.activeProjectId) || candidate.projects[0];
+    if (!ap) throw new Error('当前没有可用的项目');
+    const report = { applied: [], conflicts: [], skipped: [], addedFiles: [] };
+    applyChangePackageToProject(ap, pkg, report);
+    // 与既有 touch 保持相同的元数据变化，但只写在隔离候选上。
+    const now = new Date().toISOString();
+    const candidateFile = ap.files.find(f => f.id === candidate.activeFileId) || ap.files[0];
+    if (candidateFile && candidateFile.meta) candidateFile.meta.updatedAt = now;
+    ap.updatedAt = now;
+    candidate.meta = candidate.meta || {};
+    candidate.meta.updatedAt = now;
+    let serialized;
+    try { serialized = JSON.stringify(candidate); }
+    catch (e) { throw new Error('修改包预检失败：' + e.message); }
+    try { localStorage.setItem(WS_KEY, serialized); }
+    catch (e) {
+      U.toast('导入失败：' + e.message, 'err');
+      throw new Error('修改包导入保存失败：' + e.message);
+    }
+    // 持久化成功后只提交已完成的候选，不重放修改包业务判断。
+    state.workspace = candidate;
+    const committedProject = state.workspace.projects.find(x => x.id === state.workspace.activeProjectId) || state.workspace.projects[0];
+    state.project = committedProject.files.find(f => f.id === state.workspace.activeFileId) || committedProject.files[0];
+    emit('change', { label: 'change-package' });
+    emit('workspace', state.workspace);
+    emit('lib', {});
+    return report;
   }
 
   /* ---------------- 便捷查询 ---------------- */
