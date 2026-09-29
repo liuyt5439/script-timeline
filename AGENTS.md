@@ -11,12 +11,12 @@
 - `docs/PROJECT.md`：产品为何存在、必须保留什么、长期核心理念和产品边界。
 - `docs/ARCHITECTURE.md`：当前结构、目标职责、架构约束、阶段定义、阶段验收和重审条件。
 - `docs/CURRENT_STATE.md`：唯一动态状态权威；当前项目级目标、当前阶段、活动任务、延后事项和最近验证只在这里声明。
-- `docs/changes/NNN-*.md`：一项任务的具体施工合同、验收、结果和回滚；记录自身状态是权威。
+- `docs/changes/RNNN-*.md`：一项任务的具体施工合同、验收、结果和回滚；记录自身状态是权威（地基纪元 000–016 已封存归档于 archive/）。
 - `docs/changes/INDEX.md`：记录导航和派生状态摘要，不创造当前任务或施工授权。
 - 本文件：入口、读取顺序、永久红线、冲突与 Git 权限。
 - `.agents/skills/script-timeline-maintainer/SKILL.md`：执行路由、按需加载、停止条件和工具入口，不复制长期规则。
 
-历史对话、001–014、`docs/refactor/` 和候选/OPEN 项只提供依据。发现问题、编号顺序或历史“下一步”都不构成当前授权。
+历史对话、000–016 地基纪元、`docs/refactor/` 和候选/OPEN 项只提供依据。发现问题、编号顺序或历史“下一步”都不构成当前授权。
 
 ## 开始任何任务前
 
@@ -48,6 +48,14 @@
 
 同一 checkout 同时只允许一个写入主体；其他代理默认只读审查。多个写入主体必须使用独立 worktree，由主任务整合和验证。不为此建立锁服务或身份系统。
 
+## 默认修改规格
+
+- 从 R006 起，功能、修复和架构迁移默认采用中等切片：一个完整职责或行为边界，至少迁移一个真实生产调用者/入口，并同时交付直接契约测试、兼容回归和独立回滚。
+- 同目标、同风险、同回滚边界的相邻微改应合并，避免把几十行基础机制逐项拆成独立任务；不同产品语义、数据迁移、删除影响或独立回滚边界不得为了凑规模强行捆绑。
+- 纯 Harness、文档或决策任务不要求生产调用者，但必须形成规则、路由、模板、验证与交接的完整闭环。
+- 只有紧急数据安全修复、阻塞性 Harness 修复、无法再合并的独立风险点或用户明确要求时才采用微切片；超出一次可可靠验证和回滚的范围时仍须拆分。
+- 中等切片不是固定行数或文件数指标；完成判据仍是职责闭合、真实入口证据、数据安全和可独立回滚。
+
 ## Git 权限
 
 默认只允许只读 Git 检查。commit、push、pull、fetch、add、checkout、switch、reset、restore、clean、stash、merge、rebase、tag 和分支操作都需要当前用户明确授权；历史授权不继承。
@@ -55,7 +63,7 @@
 ## 文档地图
 
 - 权威工程文档：`docs/PROJECT.md`、`docs/ARCHITECTURE.md`、`docs/CURRENT_STATE.md`、`docs/DATA_CONTRACT.md`、`docs/INTERACTION_CONTRACTS.md`、`docs/TESTING.md`、`docs/DECISIONS.md`。
-- 正式台账：`docs/changes/README.md`、`docs/changes/INDEX.md`；编号记录由索引递归导航。
+- 正式台账：`docs/changes/README.md`、`docs/changes/INDEX.md`；当前 R 纪元记录由根索引导航，历史地基纪元 (000–016) 由归档索引导航。
 - 用户文档：`docs/CHANGELOG.md`、`docs/使用说明.md`。
 - Harness 使用与历史报告：`docs/HARNESS_USAGE.md`、`docs/HARNESS_012_REPAIR_REPORT.md`。
 - 研究归档：`docs/时间轴工具调研笔记.md`、`docs/时间轴核心重构设计.md`。

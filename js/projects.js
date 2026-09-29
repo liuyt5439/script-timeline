@@ -15,8 +15,57 @@ window.Projects = (function () {
     const ws = Store.workspace();
     if (!ws) return;
     renderProjects(ws);
+    renderContent(ws);
     renderFiles(ws);
     renderTags(ws);
+  }
+
+  function activeTabName() {
+    const active = document.querySelector('.tab-btn.active');
+    return active ? active.dataset.tab : null;
+  }
+
+  function openContentFile(fileId, tab) {
+    if (Store.workspace().activeFileId !== fileId) Store.setActiveFile(fileId);
+    App.switchTab(tab);
+    renderContent(Store.workspace());
+  }
+
+  /* ---------------- 平行内容导航 ---------------- */
+  function renderContent(ws) {
+    const box = $('#pp-content-nav');
+    if (!box) return;
+    box.innerHTML = '';
+    const ap = ws.projects.find(p => p.id === ws.activeProjectId);
+    if (!ap) return;
+    const files = ap.files.filter(f => Store.engineOf(f) === 'timeline');
+    const currentTab = activeTabName();
+
+    function appendFileGroup(title, icon, tab) {
+      const group = document.createElement('div'); group.className = 'pp-content-group';
+      const head = document.createElement('div'); head.className = 'pp-content-heading'; head.textContent = icon + ' ' + title; group.appendChild(head);
+      files.forEach(f => {
+        const item = document.createElement('div');
+        item.className = 'pp-item pp-content-file' + (ws.activeFileId === f.id && currentTab === tab ? ' active' : '');
+        item.dataset.view = tab; item.dataset.fileId = f.id;
+        item.innerHTML = '<span class="ficon">' + icon + '</span><span class="name">' + U.escapeHtml(f.name) + '</span>';
+        item.title = '打开「' + f.name + '」的' + title;
+        item.addEventListener('click', () => openContentFile(f.id, tab));
+        group.appendChild(item);
+      });
+      if (!files.length) group.appendChild(Object.assign(document.createElement('div'), { className: 'pp-empty', textContent: '没有时间轴文件' }));
+      box.appendChild(group);
+    }
+
+    appendFileGroup('时间轴', '🎬', 'timeline');
+    const libraryGroup = document.createElement('div'); libraryGroup.className = 'pp-content-group';
+    const libraryHead = document.createElement('div'); libraryHead.className = 'pp-content-heading'; libraryHead.textContent = '📚 资料库'; libraryGroup.appendChild(libraryHead);
+    const library = document.createElement('div');
+    library.className = 'pp-item pp-content-library' + (currentTab === 'library' ? ' active' : '');
+    library.dataset.view = 'library'; library.innerHTML = '<span class="ficon">📚</span><span class="name">项目资料库</span>';
+    library.addEventListener('click', () => { App.switchTab('library'); renderContent(Store.workspace()); });
+    libraryGroup.appendChild(library); box.appendChild(libraryGroup);
+    appendFileGroup('文档', '📝', 'document');
   }
 
   /* ---------------- 项目列表 ---------------- */
@@ -227,7 +276,10 @@ window.Projects = (function () {
       U.readFileAsText(f).then(text => {
         try {
           if (wholeWorkspace) {
-            if (!confirm('导入工作区将替换当前所有项目，确定？')) return;
+            const warning = Store.workspaceLoadFailure()
+              ? '原始存档加载失败，目前显示临时工作区。请先从导出菜单保全原始存档；导入有效工作区将替换原档并恢复保存，确定？'
+              : '导入工作区将替换当前所有项目，确定？';
+            if (!confirm(warning)) return;
             Store.importWorkspaceJSON(text);
             U.toast('工作区导入成功', 'ok');
           } else {
@@ -289,5 +341,5 @@ window.Projects = (function () {
     render();
   }
 
-  return { init, render, togglePanel, pickImport, pickChangePackage };
+  return { init, render, renderContent, togglePanel, pickImport, pickChangePackage };
 })();

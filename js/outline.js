@@ -12,6 +12,28 @@ window.Outline = (function () {
   let noteFocus = false;      // 渲染后自动聚焦注释编辑器
   const collapsed = new Set(); // 折叠的节点
   const sumOpen = new Set();   // 展开摘要编辑的节点
+  let dropSession;
+
+  function createDropSession(options) {
+    let source = null, target = null, pos = null;
+    function clear() {
+      source = null; target = null; pos = null;
+      options.clear();
+    }
+    return {
+      start(id) { clear(); source = id || null; return !!source; },
+      mark(id, position) { target = id || null; pos = position || null; return { source, target, pos }; },
+      snapshot() { return { source, target, pos }; },
+      cancel() { clear(); },
+      consume(sourceId) {
+        const intent = { source: sourceId || source, target, pos };
+        clear();
+        if (!intent.source || !intent.target || !intent.pos || intent.source === intent.target) return false;
+        options.move(intent.source, intent.target, intent.pos);
+        return true;
+      },
+    };
+  }
 
   /* ---------------- 工具 ---------------- */
   function depthOf(n) {
@@ -44,25 +66,14 @@ window.Outline = (function () {
   }
 
   function moveNode(id, targetId, pos) {
-    const n = Store.outlineNodeById(id);
-    const t = Store.outlineNodeById(targetId);
-    if (n && t) {
-      const ti = Store.OUTLINE_TYPES.findIndex(x => x.id === t.type);
-      const ni = Store.OUTLINE_TYPES.findIndex(x => x.id === n.type);
-      // 同层 / 更下层目标不允许「放入」，退化为放到其后
-      if (pos === 'inside' && ti >= ni) pos = 'after';
-    }
-    Store.moveOutlineNode(id, targetId, pos);
+    Store.outlineEdits.moveFromUI(id, targetId, pos);
     render();
   }
 
   function renameNode(n) {
     const v = prompt('节点名称：', n.title);
     if (v && v.trim()) {
-      Store.mutateLibSilent((lib, ol) => {
-        const t = ol.nodes.find(x => x.id === n.id);
-        if (t) t.title = v.trim();
-      }, { skipRefresh: true });
+      Store.outlineEdits.setText(n.id, 'title', v.trim());
       render();
     }
   }
@@ -72,10 +83,7 @@ window.Outline = (function () {
     if (view === 'board') {
       const v = prompt('「' + n.title + '」的梗概：', n.summary || '');
       if (v != null) {
-        Store.mutateLibSilent((lib, ol) => {
-          const t = ol.nodes.find(x => x.id === n.id);
-          if (t) t.summary = v;
-        }, { skipRefresh: true });
+        Store.outlineEdits.setText(n.id, 'summary', v);
         render();
       }
       return;
@@ -170,7 +178,7 @@ window.Outline = (function () {
       e.stopPropagation();
       const sibs = Store.outlineChildren(n.parent);
       const i = sibs.findIndex(x => x.id === n.id);
-      if (i > 0) Store.moveOutlineNode(n.id, sibs[i - 1].id, 'before');
+      if (i > 0) Store.outlineEdits.move(n.id, sibs[i - 1].id, 'before');
     });
     ops.appendChild(up);
 
@@ -180,7 +188,7 @@ window.Outline = (function () {
       e.stopPropagation();
       const sibs = Store.outlineChildren(n.parent);
       const i = sibs.findIndex(x => x.id === n.id);
-      if (i >= 0 && i < sibs.length - 1) Store.moveOutlineNode(n.id, sibs[i + 1].id, 'after');
+      if (i >= 0 && i < sibs.length - 1) Store.outlineEdits.move(n.id, sibs[i + 1].id, 'after');
     });
     ops.appendChild(down);
 
@@ -205,10 +213,7 @@ window.Outline = (function () {
       ta.rows = 2; ta.placeholder = '这一层的梗概…';
       ta.value = n.summary || '';
       ta.addEventListener('input', () => {
-        Store.mutateLibSilent((lib, ol) => {
-          const t = ol.nodes.find(x => x.id === n.id);
-          if (t) t.summary = ta.value;
-        }, { skipRefresh: true });
+        Store.outlineEdits.setText(n.id, 'summary', ta.value);
       });
       sum.appendChild(ta);
       wrap.appendChild(sum);
@@ -239,10 +244,7 @@ window.Outline = (function () {
       done = true;
       const v = input.value.trim();
       if (ok && v && v !== n.title) {
-        Store.mutateLibSilent((lib, ol) => {
-          const x = ol.nodes.find(y => y.id === n.id);
-          if (x) x.title = v;
-        }, { skipRefresh: true });
+        Store.outlineEdits.setText(n.id, 'title', v);
       }
       render();
     };
@@ -255,46 +257,47 @@ window.Outline = (function () {
   }
 
   /* ---------------- 树形拖拽 ---------------- */
-  let dropState = null;
   function bindRowDnD(row, n) {
     row.addEventListener('dragstart', e => {
       e.dataTransfer.setData('text/plain', n.id);
       e.dataTransfer.effectAllowed = 'move';
+      dropSession.start(n.id);
       row.classList.add('dragging');
     });
     row.addEventListener('dragend', () => {
       row.classList.remove('dragging');
-      clearDropMarks();
+      dropSession.cancel();
     });
     row.addEventListener('dragover', e => {
       e.preventDefault();
+      e.stopPropagation();
       e.dataTransfer.dropEffect = 'move';
       const r = row.getBoundingClientRect();
       const y = e.clientY - r.top;
       const pos = y < r.height * 0.3 ? 'before' : (y > r.height * 0.7 ? 'after' : 'inside');
-      if (dropState && dropState.target === n.id && dropState.pos === pos) return;
+      const state = dropSession.snapshot();
+      if (state.target === n.id && state.pos === pos) return;
       clearDropMarks();
-      dropState = { target: n.id, pos };
+      dropSession.mark(n.id, pos);
       row.classList.add('drop-' + pos);
     });
     row.addEventListener('dragleave', () => {
-      if (dropState && dropState.target === n.id) { clearDropMarks(); }
+      if (dropSession.snapshot().target === n.id) dropSession.cancel();
     });
     row.addEventListener('drop', e => {
       e.preventDefault();
+      e.stopPropagation();
       const id = e.dataTransfer.getData('text/plain');
-      if (!id || !dropState || dropState.target === id) { clearDropMarks(); return; }
-      const pos = dropState.pos;
-      clearDropMarks();
-      moveNode(id, dropState.target, pos);
+      dropSession.consume(id);
     });
   }
 
   function clearDropMarks() {
     U.$$('#out-tree .out-row').forEach(r => r.classList.remove('drop-before', 'drop-after', 'drop-inside'));
     U.$$('#out-board .out-col').forEach(c => c.classList.remove('drop-over'));
-    dropState = null;
+    U.$$('#out-board .out-card').forEach(c => c.classList.remove('drop-before', 'drop-after', 'drop-inside'));
   }
+  dropSession = createDropSession({ move: moveNode, clear: clearDropMarks });
 
   /* ---------------- 卡片墙视图 ---------------- */
   function renderBoard() {
@@ -423,15 +426,19 @@ window.Outline = (function () {
     body.addEventListener('dragover', e => {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
+      dropSession.mark(act.id, 'inside');
       col.classList.add('drop-over');
     });
-    body.addEventListener('dragleave', () => col.classList.remove('drop-over'));
+    body.addEventListener('dragleave', () => {
+      col.classList.remove('drop-over');
+      const state = dropSession.snapshot();
+      if (state.target === act.id && state.pos === 'inside') dropSession.cancel();
+    });
     body.addEventListener('drop', e => {
       e.preventDefault();
+      e.stopPropagation();
       const id = e.dataTransfer.getData('text/plain');
-      col.classList.remove('drop-over');
-      if (!id || id === act.id) return;
-      moveNode(id, act.id, 'inside');
+      dropSession.consume(id);
     });
 
     col.appendChild(body);
@@ -520,7 +527,7 @@ window.Outline = (function () {
       e.stopPropagation();
       const sibs = Store.outlineChildren(n.parent);
       const i = sibs.findIndex(x => x.id === n.id);
-      if (i > 0) Store.moveOutlineNode(n.id, sibs[i - 1].id, 'before');
+      if (i > 0) Store.outlineEdits.move(n.id, sibs[i - 1].id, 'before');
     });
     foot.appendChild(up);
     const down = document.createElement('button');
@@ -529,7 +536,7 @@ window.Outline = (function () {
       e.stopPropagation();
       const sibs = Store.outlineChildren(n.parent);
       const i = sibs.findIndex(x => x.id === n.id);
-      if (i >= 0 && i < sibs.length - 1) Store.moveOutlineNode(n.id, sibs[i + 1].id, 'after');
+      if (i >= 0 && i < sibs.length - 1) Store.outlineEdits.move(n.id, sibs[i + 1].id, 'after');
     });
     foot.appendChild(down);
     const del = document.createElement('button');
@@ -574,28 +581,31 @@ window.Outline = (function () {
       card.addEventListener('dragstart', e => {
         e.dataTransfer.setData('text/plain', n.id);
         e.dataTransfer.effectAllowed = 'move';
+        dropSession.start(n.id);
         card.classList.add('dragging');
       });
       card.addEventListener('dragend', () => {
         card.classList.remove('dragging');
-        clearDropMarks();
+        dropSession.cancel();
       });
       card.addEventListener('dragover', e => {
         e.preventDefault();
+        e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
         const r = card.getBoundingClientRect();
         const pos = e.clientY < r.top + r.height / 2 ? 'before' : 'after';
         clearDropMarks();
-        dropState = { target: n.id, pos };
+        dropSession.mark(n.id, pos);
         card.classList.add('drop-' + pos);
+      });
+      card.addEventListener('dragleave', () => {
+        if (dropSession.snapshot().target === n.id) dropSession.cancel();
       });
       card.addEventListener('drop', e => {
         e.preventDefault();
+        e.stopPropagation();
         const id = e.dataTransfer.getData('text/plain');
-        if (!id || !dropState || dropState.target === id) { clearDropMarks(); return; }
-        const pos = dropState.pos;
-        clearDropMarks();
-        moveNode(id, dropState.target, pos);
+        dropSession.consume(id);
       });
     }
     return card;
@@ -608,12 +618,12 @@ window.Outline = (function () {
     Store.OUTLINE_COLORS.forEach(c => {
       const b = document.createElement('button');
       b.style.background = c;
-      b.addEventListener('click', () => { Store.setOutlineColor(n.id, c); box.remove(); });
+      b.addEventListener('click', () => { Store.outlineEdits.setColor(n.id, c); box.remove(); });
       box.appendChild(b);
     });
     const clear = document.createElement('button');
     clear.className = 'clear'; clear.textContent = '清除';
-    clear.addEventListener('click', () => { Store.setOutlineColor(n.id, ''); box.remove(); });
+    clear.addEventListener('click', () => { Store.outlineEdits.setColor(n.id, ''); box.remove(); });
     box.appendChild(clear);
     document.body.appendChild(box);
     const r = box.getBoundingClientRect();
@@ -627,6 +637,7 @@ window.Outline = (function () {
 
   /* ---------------- 渲染入口 ---------------- */
   function render() {
+    dropSession.cancel();
     const o = Store.outline();
     if (!o) return;
     const tb = $('#out-view-tree'); if (tb) tb.classList.toggle('active', view === 'tree');
@@ -660,19 +671,13 @@ window.Outline = (function () {
     $('#on-clear').addEventListener('click', () => {
       const n = sel ? Store.outlineNodeById(sel) : null;
       if (n && confirm('清空「' + n.title + '」的注释？')) {
-        Store.mutateLib('清空注释', (lib, ol) => {
-          const t = ol.nodes.find(x => x.id === n.id);
-          if (t) t.note = '';
-        });
+        Store.outlineEdits.clearNote(n.id);
       }
     });
     $('#on-body').addEventListener('input', U.debounce(() => {
       const n = sel ? Store.outlineNodeById(sel) : null;
       if (!n) return;
-      Store.mutateLibSilent((lib, ol) => {
-        const t = ol.nodes.find(x => x.id === n.id);
-        if (t) t.note = $('#on-body').innerHTML;
-      }, { skipRefresh: true });
+      Store.outlineEdits.setText(n.id, 'note', $('#on-body').innerHTML);
       // 实时更新节点上的 🗒️ 标记
       const has = !!($('#on-body').innerHTML && U.stripHtml($('#on-body').innerHTML).trim());
       U.$$('.out-row[data-id="' + n.id + '"] .out-note-badge, .out-card[data-id="' + n.id + '"] .out-note-badge').forEach(b => {
@@ -701,5 +706,5 @@ window.Outline = (function () {
     render();
   }
 
-  return { init, render, setView: v => { view = v; render(); } };
+  return { init, render, setView: v => { view = v; render(); }, _test: { createDropSession } };
 })();

@@ -5,6 +5,18 @@ const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
 
+const persistenceCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'workspace-persistence.js'), 'utf8');
+const repositoryCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'workspace-repository.js'), 'utf8');
+const historyCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'edit-history.js'), 'utf8');
+const snapshotCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'edit-snapshots.js'), 'utf8');
+const transactionCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'edit-transactions.js'), 'utf8');
+const eventBusCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'event-bus.js'), 'utf8');
+const sessionCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'editor-session.js'), 'utf8');
+const timelineQueriesCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'timeline-queries.js'), 'utf8');
+const workspaceNavigationCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'workspace-navigation.js'), 'utf8');
+const outlineQueriesCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'outline-queries.js'), 'utf8');
+const workspaceSaveCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'workspace-save-coordinator.js'), 'utf8');
+const projectContentCode = fs.readFileSync(path.join(__dirname, '..', 'js', 'project-content-queries.js'), 'utf8');
 const code = fs.readFileSync(path.join(__dirname, '..', 'js', 'store.js'), 'utf8');
 const sandbox = {
   window: {},
@@ -12,6 +24,7 @@ const sandbox = {
   localStorage: { getItem: () => null, setItem: () => {} },
 };
 sandbox.window.window = sandbox.window;
+sandbox.window.localStorage = sandbox.localStorage;
 sandbox.U = {
   $: () => null, $$: () => [],
   uid: (p) => p + '_' + Math.random().toString(36).slice(2),
@@ -25,6 +38,22 @@ sandbox.U = {
   download: () => {}, niceTime: () => '',
 };
 vm.createContext(sandbox);
+vm.runInContext(persistenceCode, sandbox);
+vm.runInContext(repositoryCode, sandbox);
+vm.runInContext(historyCode, sandbox);
+vm.runInContext(snapshotCode, sandbox);
+vm.runInContext(transactionCode, sandbox);
+vm.runInContext(eventBusCode, sandbox);
+vm.runInContext(sessionCode, sandbox);
+vm.runInContext(timelineQueriesCode, sandbox);
+vm.runInContext(workspaceNavigationCode, sandbox);
+vm.runInContext(outlineQueriesCode, sandbox);
+vm.runInContext(workspaceSaveCode, sandbox);
+vm.runInContext(projectContentCode, sandbox);
+for (const name of ['timeline-edit-model', 'timeline-edit-commands', 'library-entry-edit-model', 'library-entry-edit-commands']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), sandbox);
+for (const name of ['block-edit-model', 'block-edit-commands']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), sandbox);
+for (const name of ['track-edit-model', 'track-edit-commands']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), sandbox);
+for (const name of ['outline-edit-model', 'outline-edit-commands']) vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', name + '.js'), 'utf8'), sandbox);
 vm.runInContext(code, sandbox);
 const Store = sandbox.window.Store;
 

@@ -18,6 +18,7 @@ window.Flow = (function () {
   let linkFromSide = 'right'; // 起点挂钩方向
   let routeCache = {};        // 自动路由缓存（布局重算时清空）
   let freeMode = false;       // 自由轨迹模式：必须先点空白加折点，再点目标块
+  const labelAnchors = new Map(); // 正式帧的自动标注锚点；不进入作品数据
 
   const setPositions = m => { posMap = m; routeCache = {}; };
 
@@ -82,6 +83,40 @@ window.Flow = (function () {
   function pathOf(pts) {
     const p = dedupe(pts);
     return 'M ' + p[0][0] + ' ' + p[0][1] + p.slice(1).map(x => ' L ' + x[0] + ' ' + x[1]).join('');
+  }
+
+  function autoLabelPosition(pts, textWidth) {
+    const last = pts[pts.length - 1];
+    const prev = pts[pts.length - 2];
+    if (prev && Math.abs(last[1] - prev[1]) < 0.5) {
+      const dirH = last[0] >= prev[0] ? 1 : -1;
+      const endX = last[0] - dirH * 8;
+      const startX = endX - dirH * textWidth;
+      return { x: (startX + endX) / 2, y: last[1] + 1 };
+    }
+    const dirV = prev && last[1] >= prev[1] ? 1 : -1;
+    return { x: last[0] + dirV * (textWidth / 2 + 8), y: prev ? (prev[1] + last[1]) / 2 : last[1] };
+  }
+
+  // labelPos 继续是旧版绝对 x/y。previousAnchor 只在内存中记录上一次正式帧，
+  // 使预览只显示相对偏移、正式帧才把同一偏移平移到新锚点。
+  function resolveLabelPosition(labelPos, auto, previous, preview) {
+    if (!labelPos) return { position: auto, next: preview ? previous : { anchor: auto, label: null }, persisted: null };
+    const current = { x: labelPos.x, y: labelPos.y };
+    const externallyChanged = previous && previous.label &&
+      (previous.label.x !== current.x || previous.label.y !== current.y);
+    if (!previous || !previous.anchor || !previous.label || externallyChanged) {
+      return { position: current, next: preview ? previous : { anchor: auto, label: current }, persisted: null };
+    }
+    const position = {
+      x: auto.x + (labelPos.x - previous.anchor.x),
+      y: auto.y + (labelPos.y - previous.anchor.y),
+    };
+    return {
+      position,
+      next: preview ? previous : { anchor: auto, label: position },
+      persisted: preview ? null : position,
+    };
   }
 
   function cornerOf(L, C) {
@@ -333,7 +368,8 @@ window.Flow = (function () {
   }
 
   /* ---------------- 渲染 ---------------- */
-  function render() {
+  function render(options) {
+    const preview = !!(options && options.preview);
     const svg = $('#tl-links');
     if (!svg) return;
     ensureMarker(svg);
@@ -388,28 +424,23 @@ window.Flow = (function () {
         t.setAttribute('class', 'link-label');
         t.setAttribute('text-anchor', 'middle');
         t.textContent = l.label;
-        if (l.labelPos) {
-          t.setAttribute('x', l.labelPos.x);
-          t.setAttribute('y', l.labelPos.y);
-        } else {
-          const measure = document.createElementNS(NS, 'text');
-          measure.setAttribute('class', 'link-label');
-          measure.textContent = l.label;
-          svg.appendChild(measure);
-          const tw = measure.getComputedTextLength() || l.label.length * 12;
-          measure.remove();
-          const last = pts[pts.length - 1];
-          const prev = pts[pts.length - 2];
-          if (prev && Math.abs(last[1] - prev[1]) < 0.5) {
-            const dirH = last[0] >= prev[0] ? 1 : -1;
-            const endX = last[0] - dirH * 8;
-            const startX = endX - dirH * tw;
-            t.setAttribute('x', (startX + endX) / 2);
-            t.setAttribute('y', last[1] + 1);          // 基线压在线上（直线 = 下划线）
-          } else {
-            const dirV = prev && last[1] >= prev[1] ? 1 : -1;
-            t.setAttribute('x', last[0] + dirV * (tw / 2 + 8));
-            t.setAttribute('y', prev ? (prev[1] + last[1]) / 2 : last[1]);
+        const measure = document.createElementNS(NS, 'text');
+        measure.setAttribute('class', 'link-label');
+        measure.textContent = l.label;
+        svg.appendChild(measure);
+        const tw = measure.getComputedTextLength() || l.label.length * 12;
+        measure.remove();
+        const auto = autoLabelPosition(pts, tw);
+        const file = Store.activeFile ? Store.activeFile() : Store.state.project;
+        const key = (file && file.id ? file.id : '') + '|' + l.id;
+        const placement = resolveLabelPosition(l.labelPos, auto, labelAnchors.get(key), preview);
+        t.setAttribute('x', placement.position.x);
+        t.setAttribute('y', placement.position.y);
+        if (!preview) {
+          labelAnchors.set(key, placement.next);
+          if (placement.persisted) {
+            l.labelPos.x = placement.persisted.x;
+            l.labelPos.y = placement.persisted.y;
           }
         }
         bindLabel(t, l);
@@ -500,7 +531,7 @@ window.Flow = (function () {
 
   /* ---------------- 连线模式 ---------------- */
   function resetLinkState() {
-    Store.state.linkFrom = null;
+    Store.setLinkFrom(null);
     mousePoint = null;
     waypoints = [];
     linkFromSide = 'right';
@@ -510,7 +541,7 @@ window.Flow = (function () {
   function beginLink(fromId, free) {
     if (Store.state.linkFrom === fromId && freeMode === !!free) { cancelLink(); return; }
     showDirPicker(fromId, side => {
-      Store.state.linkFrom = fromId;
+      Store.setLinkFrom(fromId);
       linkFromSide = side;
       waypoints = [];
       freeMode = !!free;
@@ -655,6 +686,6 @@ window.Flow = (function () {
   return {
     init, render, setPositions, beginLink, beginFreeLink, cancelLink, updateLinkUI, deleteLink,
     // 供单元测试使用（纯函数）
-    _test: { customPoints, tempPoints, floatingAnchor, tailToAnchor, routeBetween },
+    _test: { customPoints, tempPoints, floatingAnchor, tailToAnchor, routeBetween, autoLabelPosition, resolveLabelPosition },
   };
 })();

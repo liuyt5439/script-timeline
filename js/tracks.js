@@ -8,18 +8,50 @@
 'use strict';
 
 window.Tracks = (function () {
-  const LANE_H = () => Timeline.LANE_H;
-  const LANE_W = () => Timeline.LANE_W;
-  const BLOCK_H = 60;    // 横向：事件块默认高度（可逐块自定义 b.bh；加宽轨道 = 留出空隙）
-  const BLOCK_W = 140;   // 纵向：事件块固定宽度
-  const SIDEBAR_W = () => Timeline.SIDEBAR_W;
-  const RULER_H = () => Timeline.RULER_H;
-  const HEADER_H = () => Timeline.HEADER_H;
-  const isV = () => Timeline.isV();
-  const geom = () => Timeline.geom;
+  const Geometry = window.TimelineGeometry;
+  if (!Geometry) throw new Error('TimelineGeometry must be loaded before Tracks');
+  const { BLOCK_H, BLOCK_W } = Geometry.metrics;
+  const LANE_H = () => Geometry.metrics.LANE_H, LANE_W = () => Geometry.metrics.LANE_W;
+  const SIDEBAR_W = () => Geometry.metrics.SIDEBAR_W, RULER_H = () => Geometry.metrics.RULER_H, HEADER_H = () => Geometry.metrics.HEADER_H;
+  const geometry = () => Geometry.create({ layout: Store.state.layout, zoom: Store.state.project && Store.state.project.timeline && Store.state.project.timeline.zoom });
+  const isV = () => geometry().isV();
+  const geom = geometry;
+  function unitFromClient(cx, cy) {
+    const sc = U.$('#tl-scroll'), rect = sc.getBoundingClientRect();
+    return geometry().unitFromClient(cx, cy, { left: rect.left, top: rect.top, scrollLeft: sc.scrollLeft, scrollTop: sc.scrollTop });
+  }
   const $ = U.$;
 
+  let renderCoordinator;
+  function setRenderCoordinator(value) { renderCoordinator = value; }
+
   let posMap = {};   // blockId -> {x,y,w,h} 画布坐标（供连线使用）
+  let trackSizePreview = null;
+  let cancelTrackResize = null;
+
+  function trackLaneSize(track, key, fallback) {
+    return trackSizePreview && trackSizePreview.trackId === track.id && trackSizePreview.key === key
+      ? trackSizePreview.value : (track[key] || fallback);
+  }
+
+  function createTrackResizeSession(options) {
+    let value = options.original;
+    let active = true;
+    function preview(delta) {
+      if (!active) return;
+      value = delta === 0 ? options.original : U.clamp(options.original + delta, options.min, options.max);
+      options.preview(value);
+    }
+    function finish(cancelled) {
+      if (!active) return false;
+      active = false;
+      options.clearPreview();
+      if (cancelled || value === options.original) return false;
+      options.commit(value);
+      return true;
+    }
+    return { preview, finish };
+  }
 
   // 多选等距拉开：从被拖块开始，第 j 块偏移 = d * (j - i + 1)
   // 例：拖 B（i=1）向下 d，则 B/C/D 分别移 d/2d/3d，AB/BC/CD 间距一起变大 d。
@@ -108,42 +140,20 @@ window.Tracks = (function () {
   }
 
   /* ---------------- 事件块元素（横纵通用） ---------------- */
-  function blockSize(b, vMode, laneSize) {
-    const ls = laneSize || (vMode ? LANE_W() : LANE_H());
-    if (vMode) {
-      return { w: BLOCK_W, h: Math.max((b.end - b.start) * Timeline.pxPerUnit(), 16) };
-    }
-    return {
-      w: Math.max((b.end - b.start) * Timeline.pxPerUnit(), 16),
-      h: Math.max(30, Math.min(U.isNum(b.bh) ? b.bh : BLOCK_H, ls - 6)),
-    };
-  }
+  function blockSize(b, vMode, laneSize) { return geometry().blockSize(b, vMode, laneSize); }
 
   function blockEl(b, lane, vMode, laneSize, yOffOverride) {
     const ls = laneSize || (vMode ? LANE_W() : LANE_H());
-    const size = blockSize(b, vMode, laneSize);
     const el = document.createElement('div');
     el.className = 'block';
     el.dataset.id = b.id;
     el.dataset.lane = lane;
-    const ppu = Timeline.pxPerUnit();
     const tr2 = Store.trackOf(b.trackId);
     const ts = tr2 && U.isNum(tr2.timeScale) ? tr2.timeScale : 1;
-    const durPx = Math.max((b.end - b.start) * ts * ppu, 16);
-    if (vMode) {
-      el.style.top = (b.start * ts * ppu) + 'px';
-      el.style.left = (lane * ls + (ls - BLOCK_W) / 2) + 'px';
-      el.style.height = durPx + 'px';
-      el.style.width = BLOCK_W + 'px';
-    } else {
-      el.style.left = (b.start * ts * ppu) + 'px';
-      const baseTop = lane * ls + (ls - size.h) / 2;
-      const rawOff = U.isNum(yOffOverride) ? yOffOverride : (b.yOff || 0);
-      const yOff = Math.max(rawOff, -baseTop + 6);
-      el.style.top = (baseTop + yOff) + 'px';
-      el.style.width = durPx + 'px';
-      el.style.height = size.h + 'px';
-    }
+    const placement = geometry().blockPlacement(b, { vertical: vMode, lane, laneSize: ls, timeScale: ts, yOffOverride });
+    const durPx = vMode ? placement.h : placement.w;
+    el.style.left = placement.x + 'px'; el.style.top = placement.y + 'px';
+    el.style.width = placement.w + 'px'; el.style.height = placement.h + 'px';
     el.style.background = Store.blockColor(b);
 
     const type = Store.typeById(b.type);
@@ -245,7 +255,7 @@ window.Tracks = (function () {
         { label: '🖊 从此块自由连线', action: () => Flow.beginFreeLink(b.id) },
         { label: '▶ 事件块头对齐播放头', action: () => {
           if (Store.state.playhead == null) { U.toast('请先在标尺上点击放置播放头', 'err'); return; }
-          Store.mutate('事件块对齐播放头', () => Store.moveBlockToPlayhead(b.id));
+          Store.blockEdits.alignToPlayhead(b.id);
           U.toast('已把事件块头对齐播放头', 'ok');
         } },
         { label: '播放头移到这里', action: () => Timeline.setPlayhead(b.start) },
@@ -270,7 +280,7 @@ window.Tracks = (function () {
       const startClient = geom().clientPos(e);
       const origStart = b.start;
       const dur = b.end - b.start;
-      const ppu = Timeline.pxPerUnit();
+      const ppu = geometry().pxPerUnit();
       const maxU = Store.timelineExtent() + 2;
       el.classList.add('dragging');
       let finished = false, canceled = false;
@@ -349,7 +359,7 @@ window.Tracks = (function () {
         origVGroupStyles.forEach(({ gel, top }) => {
           if (gel) gel.style.top = top;
         });
-        Flow.render();
+        renderCoordinator.linksPreview();
       };
 
       const cleanup = restore => {
@@ -397,7 +407,7 @@ window.Tracks = (function () {
             }
           });
         }
-        Flow.render();
+        renderCoordinator.linksPreview();
       };
       const up = ev => {
         let s = origStart + geom().clientDelta(ev, startClient) / ppu;
@@ -413,41 +423,20 @@ window.Tracks = (function () {
         const label = yChanged
           ? (vGroup.length > 1 ? '等距拉开选中事件块' : '调整事件块上下位置')
           : (laneChanged ? '移动事件块 / 调整排道' : (stretchMode && anchor ? '联动移动时间点' : '移动事件块'));
-        if (stretchMode && anchor) {
-          const np = U.clamp(anchor.pos + (s - origStart), anchorLo, anchorHi);
-          const timeChanged = Math.abs(np - anchor.pos) > 0.001;
-          if (timeChanged || laneChanged || yChanged) {
-            Store.mutate(label, () => {
-              if (timeChanged) Store.moveBeat(anchor.id, anchor.pos + (s - origStart), dragMode);
-              if (laneChanged) b.lane = tl;
-              if (yChanged) {
-                const shifted = lastShifted || distributeYOff(vOrig, vIndex, dPx);
-                vGroup.forEach((gb, j) => {
-                  if (j < vIndex) return;
-                  gb.yOff = Math.round(shifted[j]);
-                });
-              }
-            });
-          } else {
-            restoreDOM();
-          }
+        const np = stretchMode && anchor ? U.clamp(anchor.pos + (s - origStart), anchorLo, anchorHi) : null;
+        const timeChanged = Math.abs(np == null ? s - origStart : np - anchor.pos) > 0.001;
+        if (timeChanged || laneChanged || yChanged) {
+          const shifted = yChanged ? (lastShifted || distributeYOff(vOrig, vIndex, dPx)) : [];
+          Store.blockEdits.move(b.id, {
+            label,
+            time: !timeChanged ? null : (stretchMode && anchor
+              ? { beatId: anchor.id, pos: anchor.pos + (s - origStart), mode: dragMode }
+              : { start: s, end: s + dur }),
+            lane: laneChanged ? tl : undefined,
+            offsets: yChanged ? vGroup.slice(vIndex).map((gb, j) => ({ id: gb.id, yOff: Math.round(shifted[j + vIndex]) })) : [],
+          });
         } else {
-          const timeChanged = Math.abs(s - origStart) > 0.001;
-          if (timeChanged || laneChanged || yChanged) {
-            Store.mutate(label, () => {
-              if (timeChanged) Store.setBlockSpanRipple(b, s, s + dur);
-              if (laneChanged) b.lane = tl;
-              if (yChanged) {
-                const shifted = lastShifted || distributeYOff(vOrig, vIndex, dPx);
-                vGroup.forEach((gb, j) => {
-                  if (j < vIndex) return;
-                  gb.yOff = Math.round(shifted[j]);
-                });
-              }
-            });
-          } else {
-            restoreDOM();
-          }
+          restoreDOM();
         }
       };
       const keydown = ev => {
@@ -464,16 +453,41 @@ window.Tracks = (function () {
     // 边缘缩放（横向=左右，纵向=上下）
     const bindResize = (handle, side) => {
       handle.addEventListener('mousedown', e => {
+        if (e.button !== 0) return;
         e.stopPropagation();
         e.preventDefault();
         Store.select({ type: 'block', id: b.id });
         const startClient = geom().clientPos(e);
         const origStart = b.start;
         const origEnd = b.end;
-        const ppu = Timeline.pxPerUnit();
+        const ppu = geometry().pxPerUnit();
         const minDur = 0.15;
         const maxU = Store.timelineExtent() + 2;
         el.classList.add('resizing');
+        let finished = false, canceled = false;
+        const origElStyle = {
+          left: el.style.left,
+          top: el.style.top,
+          width: el.style.width,
+          height: el.style.height
+        };
+        const restoreDOM = () => {
+          el.style.left = origElStyle.left;
+          el.style.top = origElStyle.top;
+          el.style.width = origElStyle.width;
+          el.style.height = origElStyle.height;
+          renderCoordinator.linksPreview();
+        };
+        const cleanup = restore => {
+          if (finished) return false;
+          finished = true;
+          document.removeEventListener('mousemove', move);
+          document.removeEventListener('mouseup', up);
+          document.removeEventListener('keydown', keydown);
+          el.classList.remove('resizing');
+          if (restore) restoreDOM();
+          return true;
+        };
         const apply = (s, en) => {
           const durPx = Math.max((en - s) * ppu, 16);
           if (vMode) {
@@ -497,12 +511,10 @@ window.Tracks = (function () {
             en = U.clamp(en, origStart + minDur, maxU);
           }
           apply(s, en);
-          Flow.render();
+          renderCoordinator.linksPreview();
         };
         const up = ev => {
-          document.removeEventListener('mousemove', move);
-          document.removeEventListener('mouseup', up);
-          el.classList.remove('resizing');
+          if (!cleanup(false) || canceled) return;
           let s = origStart, en = origEnd;
           const du = geom().clientDelta(ev, startClient) / ppu;
           if (side === 'start') {
@@ -515,13 +527,20 @@ window.Tracks = (function () {
             en = U.clamp(en, origStart + minDur, maxU);
           }
           if (Math.abs(s - b.start) > 0.001 || Math.abs(en - b.end) > 0.001) {
-            Store.mutate('调整事件块范围', () => Store.setBlockSpanRipple(b, s, en));
+            Store.blockEdits.setSpan(b.id, s, en, { ripple: true, label: '调整事件块范围' });
           } else {
-            Flow.render();
+            restoreDOM();
           }
+        };
+        const keydown = ev => {
+          if (ev.key !== 'Escape') return;
+          canceled = true;
+          cleanup(true);
+          ev.preventDefault();
         };
         document.addEventListener('mousemove', move);
         document.addEventListener('mouseup', up);
+        document.addEventListener('keydown', keydown);
       });
     };
     const lh = el.querySelector('.b-resize.l');
@@ -619,19 +638,13 @@ window.Tracks = (function () {
         if (!b) ls.splice(i, 1);
       }
     });
-    if (Store.state.focusTrack === id) Store.state.focusTrack = null;
+    if (Store.state.focusTrack === id) Store.setFocusTrack(null);
     if (Store.state.selection && Store.state.selection.id === id) Store.select(null);
   }
 
   function moveTrack(id, dir) {
-    const ts = Store.tracks();
-    const i = ts.findIndex(t => t.id === id);
-    const j = i + dir;
-    if (i < 0 || j < 0 || j >= ts.length) return;
-    Store.mutate('调整剧情线顺序', () => {
-      const [t] = ts.splice(i, 1);
-      ts.splice(j, 0, t);
-    });
+    const file = Store.activeFile();
+    return Store.trackEdits.move(id, dir, file && file.id);
   }
 
   /* ---------------- 轨道表头控件（横纵共用） ---------------- */
@@ -643,9 +656,10 @@ window.Tracks = (function () {
     name.spellcheck = false;
     name.addEventListener('mousedown', e => e.stopPropagation());
     name.addEventListener('change', () => {
-      const v = name.value.trim();
-      if (v && v !== t.name) Store.mutate('重命名剧情线', () => { t.name = v; });
-      else name.value = t.name;
+      const file = Store.activeFile();
+      if (!Store.trackEdits.rename(t.id, name.value, file && file.id)) {
+        const current = Store.trackOf(t.id); name.value = current ? current.name : '';
+      }
     });
 
     const swatch = document.createElement('span');
@@ -656,7 +670,8 @@ window.Tracks = (function () {
       e.stopPropagation();
       const inp = colorInput();
       inp.value = t.color;
-      inp.onchange = () => { Store.mutate('更换剧情线颜色', () => { t.color = inp.value; }); };
+      const file = Store.activeFile(), ownerFileId = file && file.id;
+      inp.onchange = () => { Store.trackEdits.setColor(t.id, inp.value, ownerFileId); };
       inp.click();
     });
 
@@ -687,7 +702,8 @@ window.Tracks = (function () {
     if (v == null) return;
     const s = parseFloat(v);
     if (!U.isNum(s) || s <= 0) { U.toast('请输入正数，例如 0.5 / 1 / 1.5', 'err'); return; }
-    Store.mutate('设置剧情线时间比例', () => Store.setTrackTimeScale(trackId, s));
+    const file = Store.activeFile();
+    Store.trackEdits.setTimeScale(trackId, s, file && file.id);
   }
 
   function bindTrackContainer(container, t) {
@@ -714,29 +730,55 @@ window.Tracks = (function () {
   /* ---------------- 轨道尺寸拖拽（横=行高，纵=列宽） ---------------- */
   function bindTrackResize(handle, t, mode) {
     handle.addEventListener('mousedown', e => {
+      if (e.button !== 0) return;
       e.preventDefault();
       e.stopPropagation();
       const isH = mode === 'h';
+      if (cancelTrackResize) cancelTrackResize();
       const key = isH ? 'laneH' : 'laneW';
-      const orig = t[key] || (isH ? Timeline.LANE_H : Timeline.LANE_W);
+      const file = Store.activeFile(), ownerFileId = file && file.id, trackId = t.id;
+      const orig = t[key] || (isH ? Geometry.metrics.LANE_H : Geometry.metrics.LANE_W);
       const min = isH ? BLOCK_H + 8 : BLOCK_W + 8;
       const max = isH ? 160 : 340;
       const startClient = isH ? e.clientY : e.clientX;
-      // 拖动开始即记录历史（快照为拖动前状态），拖动过程直接改数据 + 重绘
-      Store.mutate('调整剧情线尺寸', () => {});
+      const session = createTrackResizeSession({
+        original: orig, min, max,
+        preview: value => {
+          trackSizePreview = { trackId: t.id, key, value };
+          renderCoordinator.tracksPreview();
+        },
+        clearPreview: () => { trackSizePreview = null; },
+        commit: value => Store.trackEdits.setSize(trackId, key, value, ownerFileId),
+      });
       const move = ev => {
         const d = (isH ? ev.clientY : ev.clientX) - startClient;
-        t[key] = U.clamp(orig + d, min, max);
-        render();
+        session.preview(d);
       };
-      const up = () => {
+      const finish = cancelled => {
         document.removeEventListener('mousemove', move);
         document.removeEventListener('mouseup', up);
-        if (t[key] === orig) render();
-        else Store.touch();   // 提交：触发自动保存与重绘（历史已在 mousedown 记录）
+        document.removeEventListener('keydown', keydown);
+        window.removeEventListener('blur', cancel);
+        unsubscribeProject();
+        unsubscribeChange();
+        cancelTrackResize = null;
+        try { session.finish(cancelled); }
+        finally { renderCoordinator.tracksPreview(); }
       };
+      const up = () => finish(false);
+      const cancel = () => finish(true);
+      const keydown = ev => {
+        if (ev.key !== 'Escape') return;
+        ev.preventDefault();
+        cancel();
+      };
+      const unsubscribeProject = Store.on('project', cancel);
+      const unsubscribeChange = Store.on('change', cancel);
+      cancelTrackResize = cancel;
       document.addEventListener('mousemove', move);
       document.addEventListener('mouseup', up);
+      document.addEventListener('keydown', keydown);
+      window.addEventListener('blur', cancel);
     });
   }
 
@@ -761,12 +803,12 @@ window.Tracks = (function () {
     sb.innerHTML = '';
     tr.innerHTML = '';
 
-    const ppu = Timeline.pxPerUnit();
-    const cw = Timeline.contentWidth();
+    const ppu = geometry().pxPerUnit();
+    const cw = geometry().contentLength(Store.timelineExtent());
     tr.style.width = cw + 'px';
     const cv = $('#tl-canvas');
     const sc = $('#tl-scroll');
-    cv.style.width = Math.max(cw + SIDEBAR_W(), sc.clientWidth) + 'px';
+    cv.style.width = geometry().canvasSize(cw, 0, { clientWidth: sc.clientWidth }).width + 'px';
 
     posMap = {};
     let y = 0;
@@ -778,7 +820,7 @@ window.Tracks = (function () {
       const lc = lanes[t.id] || { count: 1, assign: {} };
       // 轨道高度：至少容纳本轨最高的块（自定义块高会自动撑高轨道）
       const maxBh = visBlocks.reduce((m, b) => Math.max(m, U.isNum(b.bh) ? b.bh : BLOCK_H), 0);
-      const laneH = Math.max(t.laneH || LANE_H(), maxBh + 8);
+      const laneH = Math.max(trackLaneSize(t, 'laneH', LANE_H()), maxBh + 8);
       // 先解决“时间上重叠”的块之间的纵向碰撞，再按各块 yOff 向下撑开轨道
       const effY = resolveYOffsets(visBlocks, lanes, laneH);
       let h = lc.count * laneH;
@@ -827,14 +869,8 @@ window.Tracks = (function () {
         const lane = lc.assign[b.id] != null ? lc.assign[b.id] : 0;
         const el = blockEl(b, lane, false, laneH, effY[b.id]);
         area.appendChild(el);
-        const size = blockSize(b, false, laneH);
-        const baseY = lane * laneH + (laneH - size.h) / 2;
-        const yOff = Math.max(effY[b.id], -baseY + 6);
-        posMap[b.id] = {
-          x: SIDEBAR_W() + b.start * ts * ppu,
-          y: RULER_H() + y + baseY + yOff,
-          w: Math.max((b.end - b.start) * ts * ppu, 16), h: size.h,
-        };
+        const local = geometry().blockPlacement(b, { vertical: false, lane, laneSize: laneH, timeScale: ts, yOffOverride: effY[b.id] });
+        posMap[b.id] = geometry().canvasBlockRect(local, y, false);
       });
       // 行高拖拽手柄
       const rh = document.createElement('div');
@@ -846,7 +882,7 @@ window.Tracks = (function () {
       bindTrackResize(rh, t, 'h');
       area.addEventListener('dblclick', e => {
         if (e.target.closest('.block')) return;
-        const u = Timeline.unitFromClient(e.clientX, e.clientY);
+        const u = unitFromClient(e.clientX, e.clientY);
         Timeline.setPlayhead(U.clamp(u, 0, Store.timelineExtent()));
       });
       tr.appendChild(area);
@@ -869,7 +905,7 @@ window.Tracks = (function () {
     tr.appendChild(addArea);
     y += 56;
 
-    cv.style.height = (RULER_H() + y) + 'px';
+    cv.style.height = geometry().canvasSize(cw, y, { clientWidth: sc.clientWidth }).height + 'px';
     sizeSvg(cv);
     Flow.setPositions(posMap);
   }
@@ -884,8 +920,8 @@ window.Tracks = (function () {
     vHeader.innerHTML = '';
     vTracks.innerHTML = '';
 
-    const ppu = Timeline.pxPerUnit();
-    const axisLen = Timeline.contentWidth();
+    const ppu = geometry().pxPerUnit();
+    const axisLen = geometry().contentLength(Store.timelineExtent());
     const sc = $('#tl-scroll');
     const cv = $('#tl-canvas');
     const sel = Store.state.selection;
@@ -897,15 +933,15 @@ window.Tracks = (function () {
     let totalCol = 0;
     p.tracks.forEach(t => {
       const lc = lanes[t.id] || { count: 1 };
-      const laneW = t.laneW || LANE_W();
+      const laneW = trackLaneSize(t, 'laneW', LANE_W());
       const w = Math.max(1, lc.count) * laneW;
       widths[t.id] = w;
       acc[t.id] = totalCol;
       totalCol += w;
     });
 
-    cv.style.width = Math.max(SIDEBAR_W() + totalCol, sc.clientWidth) + 'px';
-    cv.style.height = (HEADER_H() + axisLen) + 'px';
+    const canvasSize = geometry().canvasSize(axisLen, totalCol, { clientWidth: sc.clientWidth });
+    cv.style.width = canvasSize.width + 'px'; cv.style.height = canvasSize.height + 'px';
 
     // 表头
     vHeader.style.width = totalCol + 'px';
@@ -913,6 +949,7 @@ window.Tracks = (function () {
       const visBlocks = Store.blocks().filter(b => b.trackId === t.id && (!pred || pred(b)));
       const hc = document.createElement('div');
       hc.className = 'tv-header-col' + (focusId === t.id ? ' focused' : '');
+      hc.dataset.trackId = t.id;
       hc.style.left = acc[t.id] + 'px';
       hc.style.width = widths[t.id] + 'px';
       const c = buildTrackControls(t, visBlocks.length);
@@ -947,7 +984,7 @@ window.Tracks = (function () {
     p.tracks.forEach(t => {
       const visBlocks = Store.blocks().filter(b => b.trackId === t.id && (!pred || pred(b)));
       const lc = lanes[t.id] || { count: 1, assign: {} };
-      const laneW = t.laneW || LANE_W();
+      const laneW = trackLaneSize(t, 'laneW', LANE_W());
       const w = widths[t.id];
       const col = document.createElement('div');
       col.className = 'track-col' + (focusId === t.id ? ' focused' : '') + (focusId && focusId !== t.id ? ' dimmed' : '') + (pred && !visBlocks.length ? ' dimmed' : '');
@@ -965,13 +1002,8 @@ window.Tracks = (function () {
         const ts = U.isNum(t.timeScale) ? t.timeScale : 1;
         const el = blockEl(b, lane, true, laneW);
         col.appendChild(el);
-        const size = blockSize(b, true, laneW);
-        posMap[b.id] = {
-          x: SIDEBAR_W() + acc[t.id] + lane * laneW + (laneW - BLOCK_W) / 2,
-          y: HEADER_H() + b.start * ts * ppu,
-          w: size.w,
-          h: Math.max((b.end - b.start) * ts * ppu, 16),
-        };
+        const local = geometry().blockPlacement(b, { vertical: true, lane, laneSize: laneW, timeScale: ts });
+        posMap[b.id] = geometry().canvasBlockRect(local, acc[t.id], true);
       });
       // 列宽拖拽手柄
       const rh = document.createElement('div');
@@ -983,7 +1015,7 @@ window.Tracks = (function () {
       bindTrackResize(rh, t, 'v');
       col.addEventListener('dblclick', e => {
         if (e.target.closest('.block')) return;
-        const u = Timeline.unitFromClient(e.clientX, e.clientY);
+        const u = unitFromClient(e.clientX, e.clientY);
         Timeline.setPlayhead(U.clamp(u, 0, Store.timelineExtent()));
       });
       vTracks.appendChild(col);
@@ -1010,8 +1042,8 @@ window.Tracks = (function () {
 
   /* ---------------- 聚焦 ---------------- */
   function toggleFocus(trackId) {
-    Store.state.focusTrack = Store.state.focusTrack === trackId ? null : trackId;
-    Timeline.refresh();
+    Store.toggleFocusTrack(trackId);
+    renderCoordinator.full();
     U.toast(Store.state.focusTrack ? '已聚焦「' + Store.trackOf(trackId).name + '」' : '已取消聚焦', 'ok');
   }
 
@@ -1028,5 +1060,5 @@ window.Tracks = (function () {
 
   function getPosMap() { return posMap; }
 
-  return { render, getPosMap, setPositions: m => { posMap = m; }, computeLanes, addTrack, deleteTrack, addBlock, duplicateBlock, deleteBlock, toggleFocus, _test: { distributeYOff, resolveYOffsets } };
+  return { render, setRenderCoordinator, getPosMap, setPositions: m => { posMap = m; }, computeLanes, addTrack, deleteTrack, addBlock, duplicateBlock, deleteBlock, toggleFocus, createTrackResizeSession, _test: { distributeYOff, resolveYOffsets } };
 })();

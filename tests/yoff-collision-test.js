@@ -26,6 +26,7 @@ const sandbox = {
 };
 sandbox.window.window = sandbox.window;
 vm.createContext(sandbox);
+vm.runInContext(fs.readFileSync(path.join(__dirname, '..', 'js', 'timeline-geometry.js'), 'utf8'), sandbox);
 vm.runInContext(code, sandbox);
 const T = sandbox.window.Tracks;
 

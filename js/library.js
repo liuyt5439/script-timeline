@@ -156,10 +156,7 @@ window.Library = (function () {
   }
 
   function renameEntry(e, name) {
-    Store.mutateLibSilent(lib => {
-      const t = lib.entries.find(x => x.id === e.id);
-      if (t) t.name = name;
-    }, { skipRefresh: true });
+    Store.libraryEdits.setText(e.id, 'name', name);
     updateListCard(e.id);
     const nameInput = $('#le-name');
     if (nameInput) nameInput.value = name;
@@ -167,9 +164,9 @@ window.Library = (function () {
 
   function moveEntryMenu(x, y, e) {
     const l = Store.library();
-    const items = [{ label: '移到未分类', action: () => Store.moveLibEntry(e.id, null) }];
+    const items = [{ label: '移到未分类', action: () => Store.libraryEdits.move(e.id, null) }];
     l.categories.forEach(c => {
-      items.push({ label: (c.icon || '📁') + ' ' + c.name, action: () => Store.moveLibEntry(e.id, c.id) });
+      items.push({ label: (c.icon || '📁') + ' ' + c.name, action: () => Store.libraryEdits.move(e.id, c.id) });
     });
     U.showMenu(x, y, items);
   }
@@ -204,10 +201,7 @@ window.Library = (function () {
     name.value = e.name || ''; name.placeholder = '条目名称';
     name.title = '条目名称（可在时间轴 / 正文中以 @提及 引用）';
     name.addEventListener('input', () => {
-      Store.mutateLibSilent(lib => {
-        const t = lib.entries.find(x => x.id === e.id);
-        if (t) t.name = name.value;
-      }, { skipRefresh: true });
+      Store.libraryEdits.setText(e.id, 'name', name.value);
       updateListCard(e.id);
     });
 
@@ -220,7 +214,7 @@ window.Library = (function () {
     });
     tmplSel.value = e.template || '';
     tmplSel.addEventListener('change', () => {
-      Store.setLibEntryTemplate(e.id, tmplSel.value);
+      Store.libraryEdits.setTemplate(e.id, tmplSel.value);
       render(); // 模板切换 → 重建字段区
     });
 
@@ -233,10 +227,7 @@ window.Library = (function () {
     });
     stSel.value = e.status || '草稿';
     stSel.addEventListener('change', () => {
-      Store.mutateLibSilent(lib => {
-        const t = lib.entries.find(x => x.id === e.id);
-        if (t) t.status = stSel.value;
-      }, { skipRefresh: true });
+      Store.libraryEdits.setText(e.id, 'status', stSel.value);
     });
 
     const catSel = document.createElement('select');
@@ -244,7 +235,7 @@ window.Library = (function () {
     catSel.appendChild(new Option('未分类', ''));
     Store.library().categories.forEach(c => catSel.appendChild(new Option((c.icon || '') + ' ' + c.name, c.id)));
     catSel.value = e.categoryId || '';
-    catSel.addEventListener('change', () => Store.moveLibEntry(e.id, catSel.value || null));
+    catSel.addEventListener('change', () => Store.libraryEdits.move(e.id, catSel.value || null));
 
     const del = document.createElement('button');
     del.id = 'le-del'; del.className = 'danger'; del.textContent = '删除';
@@ -264,10 +255,7 @@ window.Library = (function () {
     sm.id = 'le-summary'; sm.placeholder = '一句话摘要（显示在条目卡片上）…';
     sm.rows = 2; sm.value = e.summary || '';
     sm.addEventListener('input', () => {
-      Store.mutateLibSilent(lib => {
-        const t = lib.entries.find(x => x.id === e.id);
-        if (t) t.summary = sm.value;
-      }, { skipRefresh: true });
+      Store.libraryEdits.setText(e.id, 'summary', sm.value);
       updateListCard(e.id);
     });
     ed.appendChild(sm);
@@ -287,10 +275,7 @@ window.Library = (function () {
     body.id = 'le-body'; body.contentEditable = 'true'; body.spellcheck = false;
     body.innerHTML = e.html || '<p></p>';
     body.addEventListener('input', () => {
-      Store.mutateLibSilent(lib => {
-        const t = lib.entries.find(x => x.id === e.id);
-        if (t) t.html = body.innerHTML;
-      }, { skipRefresh: true });
+      Store.libraryEdits.setText(e.id, 'html', body.innerHTML);
     });
     rt.append(tb, body);
     ed.appendChild(rt);
@@ -328,10 +313,7 @@ window.Library = (function () {
     addBtn.className = 'le-field-add';
     addBtn.textContent = '＋ 添加字段';
     addBtn.addEventListener('click', () => {
-      Store.mutateLib('添加字段', lib => {
-        const t = lib.entries.find(x => x.id === e.id);
-        if (t) t.fields.push({ id: U.uid('fld'), label: '新字段', value: '' });
-      });
+      Store.libraryEdits.addField(e.id);
       render();
     });
     box.appendChild(addBtn);
@@ -345,28 +327,17 @@ window.Library = (function () {
     lbl.className = 'le-field-label'; lbl.placeholder = '字段名（可改）'; lbl.value = f.label || '';
     lbl.title = '字段名可自由修改';
     lbl.addEventListener('input', () => {
-      Store.mutateLibSilent(lib => {
-        const t = lib.entries.find(x => x.id === e.id);
-        const ff = t && t.fields.find(x => x.id === f.id);
-        if (ff) ff.label = lbl.value;
-      }, { skipRefresh: true });
+      Store.libraryEdits.setField(e.id, f.id, 'label', lbl.value);
     });
     const val = document.createElement('textarea');
     val.className = 'le-field-value'; val.rows = 2; val.placeholder = '内容…'; val.value = f.value || '';
     val.addEventListener('input', () => {
-      Store.mutateLibSilent(lib => {
-        const t = lib.entries.find(x => x.id === e.id);
-        const ff = t && t.fields.find(x => x.id === f.id);
-        if (ff) ff.value = val.value;
-      }, { skipRefresh: true });
+      Store.libraryEdits.setField(e.id, f.id, 'value', val.value);
     });
     const del = document.createElement('button');
     del.className = 'le-field-del'; del.title = '删除字段'; del.textContent = '×';
     del.addEventListener('click', () => {
-      Store.mutateLib('删除字段', lib => {
-        const t = lib.entries.find(x => x.id === e.id);
-        if (t) t.fields = t.fields.filter(x => x.id !== f.id);
-      });
+      Store.libraryEdits.removeField(e.id, f.id);
       render();
     });
     row.append(lbl, val, del);
@@ -440,43 +411,11 @@ window.Library = (function () {
     return l.entries.filter(e => e.id !== ui.editingId).map(e => e.name);
   }
 
-  function addTag(tag) {
-    const e = Store.libEntryById(ui.editingId);
-    if (!e) return;
-    Store.mutateLib('添加标签', lib => {
-      const t = lib.entries.find(x => x.id === e.id);
-      if (t && !t.tags.includes(tag)) t.tags.push(tag);
-    });
-  }
-  function removeTag(tag) {
-    const e = Store.libEntryById(ui.editingId);
-    if (!e) return;
-    Store.mutateLib('移除标签', lib => {
-      const t = lib.entries.find(x => x.id === e.id);
-      if (t) t.tags = t.tags.filter(x => x !== tag);
-    });
-  }
+  function addTag(tag) { Store.libraryEdits.addTag(ui.editingId, tag); }
+  function removeTag(tag) { Store.libraryEdits.removeTag(ui.editingId, tag); }
 
-  function addRef(name) {
-    const e = Store.libEntryById(ui.editingId);
-    const l = Store.library();
-    if (!e || !l) return;
-    const target = l.entries.find(x => x.name === name || x.id === name);
-    if (!target) { U.toast('资料库中找不到「' + name + '」', 'err'); return; }
-    if (target.id === e.id) { U.toast('不能引用自己', 'err'); return; }
-    Store.mutateLib('添加关联', lib => {
-      const t = lib.entries.find(x => x.id === e.id);
-      if (t && !t.refs.includes(target.id)) t.refs.push(target.id);
-    });
-  }
-  function removeRef(id) {
-    const e = Store.libEntryById(ui.editingId);
-    if (!e) return;
-    Store.mutateLib('移除关联', lib => {
-      const t = lib.entries.find(x => x.id === e.id);
-      if (t) t.refs = t.refs.filter(x => x !== id);
-    });
-  }
+  function addRef(name) { Store.libraryEdits.addRef(ui.editingId, name); }
+  function removeRef(id) { Store.libraryEdits.removeRef(ui.editingId, id); }
 
   /* ---- 反向链接 / 时间轴出现位置 ---- */
   function buildBacklinks(e) {

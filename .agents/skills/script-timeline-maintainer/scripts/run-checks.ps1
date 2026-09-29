@@ -34,8 +34,30 @@ $ErrorActionPreference = 'Stop'
 $repo = [System.IO.Path]::GetFullPath($RepoRoot)
 
 $nodeTests = @(
+  'tests/timeline-render-coordinator-test.js',
+  'tests/outline-edits-test.js',
+  'tests/block-edits-test.js',
+  'tests/workspace-persistence-test.js',
+  'tests/workspace-repository-test.js',
+  'tests/edit-history-test.js',
+  'tests/edit-snapshots-test.js',
+  'tests/edit-transactions-test.js',
+  'tests/event-bus-test.js',
+  'tests/editor-session-test.js',
+  'tests/timeline-queries-test.js',
+  'tests/timeline-geometry-test.js',
+  'tests/workspace-navigation-test.js',
+  'tests/outline-queries-test.js',
+  'tests/outline-drop-session-test.js',
+  'tests/workspace-save-coordinator-test.js',
+  'tests/project-content-queries-test.js',
+  'tests/library-entry-edits-test.js',
   'tests/beat-ripple-test.js',
+  'tests/timeline-edit-model-test.js',
+  'tests/timeline-edit-commands-test.js',
   'tests/flow-routing-test.js',
+  'tests/track-resize-session-test.js',
+  'tests/track-edits-test.js',
   'tests/yoff-collision-test.js',
   'tests/escape-engine-test.js'
 )
@@ -43,13 +65,24 @@ $harnessTests = @(
   '.agents/skills/script-timeline-maintainer/scripts/test-audit-project.ps1'
 )
 $uiTests = @(
+  'tests/timeline-render-entry-test.js',
+  'tests/outline-edit-entry-test.js',
+  'tests/block-edit-entry-test.js',
+  'tests/workspace-load-safety-test.js',
   'tests/index-entry-import-test.js',
   'tests/data-roundtrip-matrix-test.js',
   'tests/save-feedback-test.js',
+  'tests/edit-failure-entry-test.js',
   'tests/persistence-history-test.js',
   'tests/beat-drag-transaction-test.js',
   'tests/beat-group-drag-transaction-test.js',
-  'tests/block-drag-transaction-test.js'
+  'tests/timeline-edit-entry-test.js',
+  'tests/timeline-geometry-entry-test.js',
+  'tests/library-edit-entry-test.js',
+  'tests/block-drag-transaction-test.js',
+  'tests/track-resize-transaction-test.js',
+  'tests/track-edit-entry-test.js',
+  'tests/block-resize-transaction-test.js'
 )
 
 $results = New-Object System.Collections.ArrayList

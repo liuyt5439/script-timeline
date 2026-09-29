@@ -6,6 +6,16 @@
 'use strict';
 
 window.App = (function () {
+  const timelineViews = window.TimelineRenderCoordinator.create({
+    layout: () => Timeline.ensureLayoutDOM(),
+    ruler: () => Timeline.renderRuler(),
+    tracks: () => Tracks.render(),
+    flow: frameKind => Flow.render({ preview: frameKind === 'preview' }),
+    playhead: () => Timeline.renderPlayhead(),
+    refreshed: () => Store.emit('timeline-refreshed'),
+  });
+  Timeline.setRenderCoordinator(timelineViews);
+  Tracks.setRenderCoordinator(timelineViews);
   const $ = U.$;
   let modalBlockId = null;
   let orderIdx = -1;
@@ -26,6 +36,9 @@ window.App = (function () {
       $('#tl-zoom-label').textContent = pct;
       const ph = Store.state.playhead;
       $('#status-playhead').textContent = ph != null ? '播放头 ' + U.niceTime(ph) : '播放头 未设置';
+      const protectionText = '保存已暂停 · 原档加载失败';
+      if (Store.workspaceLoadFailure()) $('#status-save').textContent = protectionText;
+      else if ($('#status-save').textContent === protectionText) $('#status-save').textContent = '';
     },
     saved() {
       const t = new Date();
@@ -80,9 +93,10 @@ window.App = (function () {
     }
     if (name === 'document') loadDocumentIntoPage();
     if (name === 'notes') Notes.render();
-    if (name === 'timeline') Timeline.refresh();
+    if (name === 'timeline') timelineViews.full();
     if (name === 'library') Library.render();
     if (name === 'outline') Outline.render();
+    if (window.Projects && Projects.renderContent) Projects.renderContent(Store.workspace());
   }
 
   /* ---------------- 事件块编辑弹窗 ---------------- */
@@ -154,31 +168,19 @@ window.App = (function () {
       U.toast('开始时间必须小于结束时间且不小于 0', 'err');
       return;
     }
-    const title = $('#f-title').value.trim();
-    const type = $('#f-type').value;
-    const color = $('#f-color').value;
-    const note = $('#f-note').value.trim();
-    const html = $('#block-rt').innerHTML;
-    Store.mutate('编辑事件块', () => {
-      b.title = title;
-      b.type = type;
-      if (modalTrackId && modalTrackId !== b.trackId) { b.trackId = modalTrackId; b.lane = null; }
-      b.color = color.toLowerCase() === Store.typeById(type).color.toLowerCase() ? '' : color;
-      b.note = note;
-      b.html = html;
-      b.tags = currentTags.slice();
-      b.refs = currentRefs.slice();
-      b.duration = Math.max(0.15, end - start);
-      const bhVal = parseFloat($('#f-bh').value);
-      if (U.isNum(bhVal) && bhVal >= 30) b.bh = bhVal;
-      else if (b.bh != null) delete b.bh;
-      if (modalBeatId && modalBeatId !== b.beatId) {
-        // 显式改标注的时间点：块自动定位到该时间点
-        Store.setBlockAnchor(b, modalBeatId, 0);
-      } else {
-        Store.setBlockSpan(b, start, end);
-      }
+    const bhVal = parseFloat($('#f-bh').value);
+    const applied = Store.blockEdits.applyEditor(modalBlockId, {
+      title: $('#f-title').value,
+      type: $('#f-type').value,
+      trackId: modalTrackId,
+      color: $('#f-color').value,
+      note: $('#f-note').value,
+      html: $('#block-rt').innerHTML,
+      tags: currentTags.slice(), refs: currentRefs.slice(),
+      start, end, beatId: modalBeatId,
+      bh: U.isNum(bhVal) && bhVal >= 30 ? bhVal : null,
     });
+    if (!applied) { U.toast('事件块未保存，请检查当前文件和输入', 'err'); return; }
     closeModal();
     U.toast('已保存事件块', 'ok');
   }
@@ -393,6 +395,20 @@ window.App = (function () {
     const stamp = d.getFullYear() + String(d.getMonth() + 1).padStart(2, '0') + String(d.getDate()).padStart(2, '0');
     const file = Store.activeFile();
     const title = ((file && file.name) || '剧本').replace(/[\\/:*?"<>|]/g, '_');
+    const loadFailure = Store.workspaceLoadFailure();
+    if (loadFailure) {
+      U.showMenu(x, y, [
+        { label: '🛟 导出加载失败的原始存档', action: () => {
+          try {
+            U.download('原始存档_' + stamp + '.json', Store.exportFailedWorkspaceText(), 'application/json');
+          } catch (error) { U.toast(error.message, 'err'); }
+        } },
+        { label: '🗂️ 导出当前临时工作区（原档仍受保护）', action: () => {
+          U.download('临时工作区_' + stamp + '.json', Store.exportWorkspaceJSON(), 'application/json');
+        } },
+      ]);
+      return;
+    }
     U.showMenu(x, y, [
       { label: '📦 导出当前文件（JSON，可再导入）', action: () => {
         Store.save();
@@ -595,7 +611,7 @@ window.App = (function () {
       if (!dx) return;
       const dur = b.end - b.start;
       const ns = U.clamp(b.start + dx, 0, Store.timelineExtent() + 2 - dur);
-      Store.mutate('微调事件块', () => Store.setBlockSpan(b, ns, ns + dur));
+      Store.blockEdits.setSpan(b.id, ns, ns + dur, { label: '微调事件块' });
       return;
     }
     if (e.key === 'F2') {
@@ -619,18 +635,35 @@ window.App = (function () {
       '<div class="manual-pane" data-pane="usage">' +
       '<h4>0. 这个工具是什么</h4><p>面向剧本 / 小说写作的可视化工作台：时间轴像 PR，事件块、时间点、连线；同一界面按文件切换引擎（时间轴 / 密室逃脱）。</p>' +
       '<h4>1. 时间轴核心</h4><p>时间点不是孤立坐标，而是相邻间隔 gap 的端点：<code>pos[i+1]=pos[i]+gap[i]</code>。移动一个点 = 改它前面的 gap，后面所有点自然跟随。</p>' +
-      '<p>事件块锚定到时间点；块尾越过下一个时间点时会自动把下一点 ripple 到块尾（尾对齐下一点头）。</p>' +
+      '<p>事件块锚定到时间点；调整块的范围不会自动推移后续时间点；波纹移动锚点仍会带动后续时间点。</p>' +
       '<h4>2. 拖动三模式（顶栏 / L / Shift）</h4><p><b>↪ 波纹</b>（默认）：拖 B，B 及后面所有点整体平移。<br><b>🔗 联动</b>：只重分配 B 前后两段，左右邻居不动。<br><b>↔ 独立</b>：只动选中对象。</p>' +
-      '<h4>3. 局部均分 / 分组</h4><p>Ctrl/Shift 多选时间点 → 工具栏「均分所选」；右键「按比例均分…」输入 1:2:3；「设置与下一节点间距…」直接改 gap。</p>' +
+      '<h4>3. 局部均分 / 分组</h4><p>Ctrl/Shift 多选时间点 → 工具栏「均分所选」；「设置所选间距…」固定首点并统一整段 gap；右键「按比例均分…」输入 1:2:3；「设置与下一节点间距…」只改一段。</p>' +
       '<p>多选节点右键「把所选节点建为分组…」→ 标尺色带：拖色带整体平移、双击色带组内拉伸、右键锁定 / 解散。</p>' +
-      '<h4>4. 播放头双向</h4><p>右键事件块：▶ 事件块头对齐播放头 / 播放头移到这里。</p>' +
+      '<h4>4. 播放头双向</h4><p>选中事件块后可点“播放头到所选块”并居中；“定位播放头”会强制居中。右键事件块仍可用：▶ 事件块头对齐播放头 / 播放头移到这里。</p>' +
       '<h4>5. 纵向间距 / 轨道比例 / 日历</h4><p>🖱 多选后上下拖动 = 1:2:3 等距拉开；时间重叠自动避让。<br>轨道表头 ×N = 单轨独立时间比例。<br>📅 日期 = 日历模式，节点右键设日期。</p>' +
       '<h4>6. 密室逃脱引擎</h4><p>escape 文件切到 ▶ 试玩 / 🧩 谜题设计 / 📝 数据；每次进试玩重新开局，可存档读档。</p>' +
+      '<h4>7. 存档加载保护</h4><p>原始存档加载失败时暂停保存，页面显示临时工作区。请从导出菜单保全原始存档，再导入有效工作区；有效导入后恢复保存。</p>' +
+      '<h4>8. 轨道尺寸调整</h4><p>横向拖动轨道底边调整行高，纵向拖动右边调整列宽；松开提交一次，Escape 或窗口失焦取消。零位移和拖回原尺寸不产生撤销记录。</p>' +
+      '<h4>9. 左侧内容导航</h4><p>“时间轴 / 项目资料库 / 文档”是平行入口；点文档文件一次直达正文。“文件管理”继续负责文件夹、改名、标签和删除；谜题文件仍走独立引擎。</p>' +
       '</div>' +
       '<div class="manual-pane" data-pane="changelog" hidden>' +
+      '<h4>2026-09-18（本地）时间轴刷新编排内部重构</h4><p>时间轴完整刷新、事件块预览和轨道尺寸预览通过显式视图编排入口执行；保留同步事件时序、原横纵显示和取消行为。</p>' +
+      '<h4>2026-09-18（本地）大纲编辑内部重构</h4><p>已有大纲节点的文本、注释、移动与着色集中到独立模型和命令；树形与卡片墙保留原操作、输入保存与撤销政策。撤销重做后继续按当前节点编辑。</p>' +
+      '<h4>2026-09-18（本地）事件块编辑内部重构与说明校正</h4><p>事件块范围、锚定及时间与手工位置的复合移动集中到独立模型和命令；原操作与事务方式保留。修正说明：普通块尾越界不会自动推移后续时间点，波纹移动锚点仍带动后续点。</p>' +
+      '<h4>2026-09-17（本地）时间轴几何内部重构</h4><ul><li>横纵坐标、缩放换算与事件块尺寸查询集中，保留原显示和操作；复验播放头、滚动、缩放、尺寸预览取消和连线位置。</li><li>排道、避让与手工布局规则保持不变。</li></ul>' +
+      '<h4>2026-09-17（本地）资料编辑内部重构</h4><ul><li>资料编辑保留原操作、静默输入与撤销方式；撤销重做后继续编辑当前资料。</li><li>复验分类筛选、搜索结果、定位与返回编辑位置；作品格式和删除规则不变。</li></ul>' +
+      '<h4>2026-09-17（本地）时间点与分组编辑</h4><ul><li>时间点与分组变换统一提交一次；无实际变化、无效参数或锁定分组的变换不新增撤销记录，保留重做分支。</li><li>原点分组或最小间距处的色带无法移动时，松开恢复实际位置；时间、锚定与手工布局规则不变。</li></ul>' +
+      '<h4>2026-09-17（本地）安全修复</h4><ul><li>存档加载失败后暂停保存，增加原始存档导出及恢复提示。</li><li>导入在写入存档前完成结构与活动文件准备，异常导入保持原工作区与历史。</li><li>编辑异常恢复作品及撤销/重做历史；新增和删除的文件扩展字段可正确撤销。</li><li>轨道行高/列宽预览不写作品，松开提交一次，Escape/失焦取消，零位移不记历史。</li></ul>' +
       '<h4>v1.5.0（本地）时间轴核心重构</h4><ul>' +
+      '<li><b>2026-09-22</b>：手工连线标注在事件块或路径改变后继续跟随所属连线；预览取消、撤销重做和旧位置保持兼容。</li>' +
+      '<li><b>2026-09-22</b>：新增“设置所选间距…”，固定首点并统一所选区间 gap；原均分与比例均分不变。</li>' +
+      '<li><b>2026-09-22</b>：新增“播放头到所选块”；“定位播放头”每次强制居中，播放头仍是临时状态。</li>' +
+      '<li><b>2026-09-22</b>：左侧新增时间轴、项目资料库、文档平行内容入口；文件管理与 escape 独立引擎保持不变。</li>' +
+      '<li><b>2026-09-22</b>：修复大纲树行空目标报错、卡片 drop 冒泡误提交及取消后的残留标记。</li>' +
+      '<li><b>2026-09-22</b>：事件块编辑弹窗的内容、轨道、尺寸、标签/关联和时间改为一次原子提交；取消与非法输入零写。</li>' +
+      '<li><b>2026-09-22</b>：轨道改名、颜色、顺序、比例和尺寸提交统一按当前 ID 执行；跨文件延迟回调不串写。</li>' +
       '<li>gap 为真值、pos 派生；波纹 / 联动 / 独立三模式</li>' +
-      '<li>块尾对齐下一点头自动 ripple；事件块头对齐播放头</li>' +
+      '<li>块范围调整保留后续时间点；事件块头对齐播放头</li>' +
       '<li>所选区间均分 / 比例分配 / 单段 gap</li>' +
       '<li>时间点分组色带（平移 / 拉伸 / 锁定）</li>' +
       '<li>单轨独立时间比例、日历日期模式、拖动数值气泡、双击节点面板</li>' +
@@ -647,7 +680,7 @@ window.App = (function () {
       '<li>每次改动必须同步更新：docs/CHANGELOG.md、docs/使用说明.md、本弹窗、AGENTS.md。</li>' +
       '<li>用户没让提交 / 推送时，禁止任何 git commit / push。</li>' +
       '<li>先读 README + docs/时间轴核心重构设计.md，禁止补丁式修改。</li>' +
-      '<li>核心不变量：gap 真值 / pos 派生；ripple 只改前 gap；块尾不越过下一点；同轨重叠块纵向避让。</li>' +
+      '<li>核心不变量：gap 真值 / pos 派生；ripple 只改前 gap；块范围与时间点间距分别编辑；同轨重叠块纵向避让。</li>' +
       '<li>改完跑 Node 单测 + tests/_smoke*.html 冒烟。</li>' +
       '</ul>' +
       '</div>' +
@@ -831,9 +864,7 @@ window.App = (function () {
     bindToolbar();
 
     Store.on('change', data => {
-      if (!data || !data.skipRefresh) {
-        if (Store.engineOf(Store.activeFile()) === 'timeline') Timeline.refresh();
-      }
+      timelineViews.change(data, Store.engineOf(Store.activeFile()) === 'timeline');
       renderTagSummary();
       updateLayoutButton();
       updateLinkButton();
@@ -843,12 +874,13 @@ window.App = (function () {
       updateUndoRedo();
     });
     Store.on('saved', () => Status.saved());
+    Store.on('load-status', () => Status.update());
     Store.on('project', () => {
       docLoaded = false;
       closeModal();
       loadDocumentIntoPage();
       if (window.Escape) Escape.onProject();
-      Timeline.refresh();
+      timelineViews.full();
       Notes.render();
       updateTitle();
       Status.update();
@@ -869,14 +901,15 @@ window.App = (function () {
       });
     });
     Store.on('edit-block', (id, opts) => openBlockEditor(id, opts));
-    Store.on('timeline-refreshed', () => Flow.render());
+    // Keep the synchronous event observer, including its second Flow pass.
+    Store.on('timeline-refreshed', () => timelineViews.linksPreview());
 
     document.addEventListener('keydown', onKey);
-    window.addEventListener('resize', U.debounce(() => Timeline.refresh(), 200));
+    window.addEventListener('resize', U.debounce(() => timelineViews.full(), 200));
 
     Editor.buildToolbar($('#block-rt-toolbar'));
     loadDocumentIntoPage();
-    Timeline.refresh();
+    timelineViews.full();
     fillAxisIfEmpty();
     updateTitle();
     Status.update();
@@ -890,5 +923,5 @@ window.App = (function () {
 
   document.addEventListener('DOMContentLoaded', init);
 
-  return { init, switchTab, openBlockEditor };
+  return { init, switchTab, openBlockEditor, timelineViews };
 })();

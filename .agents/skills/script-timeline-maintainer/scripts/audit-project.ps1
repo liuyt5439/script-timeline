@@ -63,7 +63,7 @@ function Get-Anchor([int[]]$Codes) {
 }
 
 $reStatus = '(?m)^' + (Get-Anchor 0x72B6, 0x6001, 0xFF1A) + '\s*([A-Za-z]+)'          # status line
-$reCurrentPlan = (Get-Anchor 0x5F53, 0x524D, 0x89C4, 0x5212, 0xFF1A) + '\s*(\d+)'      # current plan
+$reCurrentPlan = (Get-Anchor 0x5F53, 0x524D, 0x89C4, 0x5212, 0xFF1A) + '\s*([A-Za-z0-9]+)'      # current plan
 $fullColon = [char]0xFF1A
 $fieldType = Get-Anchor 0x7C7B, 0x578B                                                     # type
 $fieldRecordPhase = Get-Anchor 0x6240, 0x5C5E, 0x9636, 0x6BB5                              # owning phase
@@ -344,41 +344,142 @@ if ($null -eq $indexText) {
   Add-Fail 'ledger' 'docs/changes/INDEX.md missing; ledger cannot be checked'
 }
 else {
-  $records = @()
+  $rootRecords = @()
   if (Test-Path -LiteralPath $changesDir -PathType Container) {
-    $records = @(Get-ChildItem -LiteralPath $changesDir -Filter '*.md' -File |
-      Where-Object { $_.Name -match '^(\d{3})-' })
+    $rootRecords = @(Get-ChildItem -LiteralPath $changesDir -Filter '*.md' -File |
+      Where-Object { $_.Name -match '^(R\d{3})-' })
   }
 
-  $rows = @{}
+  $rootRows = @{}
+  $reRow = '^\|\s*\[([A-Za-z0-9]+)\]\(([^)]+)\)\s*\|\s*([A-Za-z]+)\s*\|'
   foreach ($line in ($indexText -split "`r?`n")) {
-    $row = [regex]::Match($line, '^\|\s*\[(\d{3})\]\(([^)]+)\)\s*\|\s*([A-Za-z]+)\s*\|')
+    $row = [regex]::Match($line, $reRow)
     if ($row.Success) {
-      $rows[$row.Groups[1].Value] = [pscustomobject]@{
+      $id = $row.Groups[1].Value
+      $rootRows[$id] = [pscustomobject]@{
+        Id     = $id
         File   = $row.Groups[2].Value
         Status = $row.Groups[3].Value.ToUpper()
+        Dir    = $changesDir
       }
     }
   }
 
-  $unregistered = @()
-  foreach ($record in $records) {
-    $id = [regex]::Match($record.Name, '^(\d{3})-').Groups[1].Value
-    if (-not $rows.ContainsKey($id)) { $unregistered += $record.Name }
+  $archiveDir = Join-Path $changesDir 'archive'
+  $archiveRecords = @()
+  $archiveRows = @{}
+  if (Test-Path -LiteralPath $archiveDir -PathType Container) {
+    $eraDirs = @(Get-ChildItem -LiteralPath $archiveDir -Directory)
+    foreach ($era in $eraDirs) {
+      $eraIndexPath = Join-Path $era.FullName 'INDEX.md'
+      $eraIndexText = Read-Text $eraIndexPath
+      if ($null -eq $eraIndexText) {
+        Add-Fail 'ledger' ("archive era " + $era.Name + " is missing INDEX.md")
+        continue
+      }
+      $eraRelPath = 'archive/' + $era.Name + '/INDEX.md'
+      if ($indexText -notmatch [regex]::Escape($eraRelPath)) {
+        Add-Fail 'ledger' ("root INDEX.md does not navigate to archive era: " + $eraRelPath)
+      }
+
+      $eraRecords = @(Get-ChildItem -LiteralPath $era.FullName -Filter '*.md' -File |
+        Where-Object { $_.Name -match '^(\d{3}|R\d{3})-' })
+      $archiveRecords += $eraRecords
+
+      $thisEraRows = @{}
+      foreach ($line in ($eraIndexText -split "`r?`n")) {
+        $row = [regex]::Match($line, $reRow)
+        if ($row.Success) {
+          $id = $row.Groups[1].Value
+          $thisEraRows[$id] = [pscustomobject]@{
+            Id     = $id
+            File   = $row.Groups[2].Value
+            Status = $row.Groups[3].Value.ToUpper()
+            Dir    = $era.FullName
+            Era    = $era.Name
+          }
+        }
+      }
+
+      $unregisteredEra = @()
+      foreach ($record in $eraRecords) {
+        $idMatch = [regex]::Match($record.Name, '^(\d{3}|R\d{3})-')
+        if ($idMatch.Success) {
+          $id = $idMatch.Groups[1].Value
+          if (-not $thisEraRows.ContainsKey($id)) { $unregisteredEra += $record.Name }
+        }
+      }
+      if ($unregisteredEra.Count -gt 0) {
+        Add-Warn 'ledger' ("archive era " + $era.Name + " records not registered in its INDEX.md: " + ($unregisteredEra -join ', '))
+      }
+
+      foreach ($id in $thisEraRows.Keys) {
+        $row = $thisEraRows[$id]
+        $target = Join-Path $era.FullName $row.File
+        if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
+          Add-Fail 'ledger' ("archive era " + $era.Name + " INDEX.md row $id points to missing file: " + $row.File)
+        }
+        $archiveRows[$id] = $row
+      }
+    }
   }
-  if ($unregistered.Count -gt 0) {
-    Add-Warn 'ledger' ("change records not registered in INDEX.md: " + ($unregistered -join ', '))
+
+  $wronglyRegistered = @()
+  foreach ($id in $rootRows.Keys) {
+    if ($archiveRows.ContainsKey($id)) {
+      $wronglyRegistered += $id
+    }
+    elseif ($id -match '^\d{3}$') {
+      $wronglyRegistered += $id
+    }
   }
-  else {
-    Add-Pass 'ledger' ("all {0} change records registered in INDEX.md" -f $records.Count)
+  if ($wronglyRegistered.Count -gt 0) {
+    Add-Fail 'ledger' ("archived record(s) registered in root INDEX.md: " + ($wronglyRegistered -join ', '))
+  }
+
+  $allIds = @{}
+  $duplicateIds = @()
+  foreach ($id in $rootRows.Keys) {
+    if ($allIds.ContainsKey($id)) { $duplicateIds += $id }
+    else { $allIds[$id] = 'root' }
+  }
+  foreach ($id in $archiveRows.Keys) {
+    if ($allIds.ContainsKey($id)) { $duplicateIds += $id }
+    else { $allIds[$id] = 'archive' }
+  }
+  if ($duplicateIds.Count -gt 0) {
+    Add-Fail 'ledger' ("duplicate record ID detected: " + ($duplicateIds -join ', '))
+  }
+
+  $unregisteredRoot = @()
+  foreach ($record in $rootRecords) {
+    $idMatch = [regex]::Match($record.Name, '^(R\d{3})-')
+    if ($idMatch.Success) {
+      $id = $idMatch.Groups[1].Value
+      if (-not $rootRows.ContainsKey($id)) { $unregisteredRoot += $record.Name }
+    }
+  }
+  if ($unregisteredRoot.Count -gt 0) {
+    Add-Warn 'ledger' ("change records not registered in INDEX.md: " + ($unregisteredRoot -join ', '))
+  }
+
+  $allRecords = @($rootRecords) + @($archiveRecords)
+  $allRows = @{}
+  foreach ($k in $rootRows.Keys) { $allRows[$k] = $rootRows[$k] }
+  foreach ($k in $archiveRows.Keys) { $allRows[$k] = $archiveRows[$k] }
+
+  if ($unregisteredRoot.Count -eq 0 -and ($archiveRecords.Count -eq 0 -or $unregisteredEra.Count -eq 0)) {
+    Add-Pass 'ledger' ("all {0} change records registered in their owning index ({1} active, {2} archived)" -f $allRecords.Count, $rootRecords.Count, $archiveRecords.Count)
   }
 
   $statusMismatch = 0
-  foreach ($id in ($rows.Keys | Sort-Object)) {
-    $row = $rows[$id]
-    $target = Join-Path $changesDir $row.File
+  foreach ($id in ($allRows.Keys | Sort-Object)) {
+    $row = $allRows[$id]
+    $target = Join-Path $row.Dir $row.File
     if (-not (Test-Path -LiteralPath $target -PathType Leaf)) {
-      Add-Fail 'ledger' "INDEX.md row $id points to a missing file: $($row.File)"
+      if ($rootRows.ContainsKey($id)) {
+        Add-Fail 'ledger' "INDEX.md row $id points to a missing file: $($row.File)"
+      }
       continue
     }
     $recordText = Read-Text $target
@@ -399,10 +500,10 @@ else {
   }
   if ($statusMismatch -eq 0) { Add-Pass 'ledger' 'index statuses match their record files' }
 
-  # Record quality: a record is the contract and the rollback package.
   $qualityIssues = 0
-  foreach ($record in $records) {
-    $id = [regex]::Match($record.Name, '^(\d{3})-').Groups[1].Value
+  foreach ($record in $allRecords) {
+    $idMatch = [regex]::Match($record.Name, '^(\d{3}|R\d{3})-')
+    $id = if ($idMatch.Success) { $idMatch.Groups[1].Value } else { $record.Name }
     $recordText = Read-Text $record.FullName
     if ([string]::IsNullOrEmpty($recordText)) {
       Add-Warn 'ledger' "change record $id is empty or unreadable"
@@ -453,7 +554,7 @@ else {
     }
   }
   if ($qualityIssues -eq 0) {
-    Add-Pass 'ledger' ("all {0} change records pass the quality check" -f $records.Count)
+    Add-Pass 'ledger' ("all {0} change records pass the quality check" -f $allRecords.Count)
   }
 
   if ([regex]::IsMatch($indexText, $reCurrentPlan)) {
@@ -491,11 +592,14 @@ else {
   elseif ($currentTask -eq $valueNone) {
     Add-Pass 'authority' 'CURRENT_STATE.md explicitly declares no active task'
   }
-  elseif ($currentTask -notmatch '^\d{3}$') {
+  elseif ($currentTask -match '^\d{3}$') {
+    Add-Fail 'authority' ("archived record $currentTask cannot be the active task")
+  }
+  elseif ($currentTask -notmatch '^R\d{3}$') {
     Add-Fail 'authority' ("CURRENT_STATE.md has an invalid active task value: " + $currentTask)
   }
   else {
-    $activeRecords = @($records | Where-Object { $_.Name -match "^$currentTask-" })
+    $activeRecords = @($rootRecords | Where-Object { $_.Name -match "^$currentTask-" })
     if ($activeRecords.Count -ne 1) {
       Add-Fail 'authority' "active task $currentTask does not map to exactly one change record"
     }
@@ -543,6 +647,40 @@ else {
 }
 
 # ------------------------------------------------------------------ tests
+# Markdown guidance may use UTF-8, but C0 controls other than line endings make
+# paths and identifiers silently unreadable (for example, "\\b" becoming BS).
+$markdownFiles = @()
+$agentsPath = Join-Path $repo 'AGENTS.md'
+if (Test-Path -LiteralPath $agentsPath -PathType Leaf) { $markdownFiles += Get-Item -LiteralPath $agentsPath }
+if (Test-Path -LiteralPath $docsDir -PathType Container) {
+  $markdownFiles += @(Get-ChildItem -LiteralPath $docsDir -Filter '*.md' -File -Recurse)
+}
+$skillRoot = Join-Path $repo '.agents/skills/script-timeline-maintainer'
+if (Test-Path -LiteralPath $skillRoot -PathType Container) {
+  $markdownFiles += @(Get-ChildItem -LiteralPath $skillRoot -Filter '*.md' -File -Recurse)
+}
+$controlIssues = @()
+foreach ($file in @($markdownFiles | Sort-Object FullName -Unique)) {
+  $bytes = [System.IO.File]::ReadAllBytes($file.FullName)
+  $badCount = 0
+  for ($i = 0; $i -lt $bytes.Length; $i++) {
+    $value = $bytes[$i]
+    if ($value -ge 32 -or $value -eq 10) { continue }
+    if ($value -eq 13 -and $i + 1 -lt $bytes.Length -and $bytes[$i + 1] -eq 10) { continue }
+    $badCount++
+  }
+  if ($badCount -gt 0) {
+    $relative = $file.FullName.Substring($repo.Length + 1).Replace('\', '/')
+    $controlIssues += ("{0} ({1} illegal control byte(s))" -f $relative, $badCount)
+  }
+}
+if ($controlIssues.Count -gt 0) {
+  Add-Fail 'documents' ("Markdown files contain illegal control bytes: " + ($controlIssues -join ', '))
+}
+else {
+  Add-Pass 'documents' 'Markdown guidance contains no illegal control bytes'
+}
+
 # Harness scripts must stay ASCII-only. Windows PowerShell 5.1 decodes BOM-less
 # scripts as ANSI, and a trailing multi-byte character can swallow the line
 # break, silently merging the next line into a comment.

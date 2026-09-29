@@ -7,6 +7,7 @@
 const fs = require('fs');
 const path = require('path');
 const vm = require('vm');
+const assert = require('assert');
 
 const code = fs.readFileSync(path.join(__dirname, '..', 'js', 'flow.js'), 'utf8');
 const sandbox = {
@@ -97,6 +98,47 @@ test('自动路由绕过中间事件块', () => {
     // 只检查不与障碍共线重叠的中段；允许起点/终点贴边
     if (hit(pts[i - 1], pts[i])) throw new Error('穿过障碍：' + JSON.stringify(pts));
   }
+});
+
+test('默认标注锚点沿终段定位', () => {
+  assert.deepStrictEqual(
+    JSON.parse(JSON.stringify(T.autoLabelPosition([[10, 20], [110, 20]], 40))),
+    { x: 82, y: 21 }
+  );
+  assert.deepStrictEqual(
+    JSON.parse(JSON.stringify(T.autoLabelPosition([[20, 10], [20, 110]], 40))),
+    { x: 48, y: 60 }
+  );
+});
+
+test('旧绝对标注首次正式帧原位建立基线', () => {
+  const r = T.resolveLabelPosition({ x: 90, y: 45 }, { x: 70, y: 20 }, null, false);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(r)), {
+    position: { x: 90, y: 45 }, next: { anchor: { x: 70, y: 20 }, label: { x: 90, y: 45 } }, persisted: null,
+  });
+});
+
+test('预览跟随但不写回，正式帧平移同一手工偏移', () => {
+  const label = Object.freeze({ x: 90, y: 45 });
+  const before = JSON.stringify(label);
+  const previous = { anchor: { x: 70, y: 20 }, label: { x: 90, y: 45 } };
+  const preview = T.resolveLabelPosition(label, { x: 100, y: 60 }, previous, true);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(preview)), {
+    position: { x: 120, y: 85 }, next: previous, persisted: null,
+  });
+  assert.equal(JSON.stringify(label), before);
+  const full = T.resolveLabelPosition(label, { x: 100, y: 60 }, previous, false);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(full)), {
+    position: { x: 120, y: 85 }, next: { anchor: { x: 100, y: 60 }, label: { x: 120, y: 85 } }, persisted: { x: 120, y: 85 },
+  });
+});
+
+test('撤销重做或手工拖动改写绝对位置时重建基线', () => {
+  const previous = { anchor: { x: 100, y: 60 }, label: { x: 120, y: 85 } };
+  const r = T.resolveLabelPosition({ x: 90, y: 45 }, { x: 70, y: 20 }, previous, false);
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(r)), {
+    position: { x: 90, y: 45 }, next: { anchor: { x: 70, y: 20 }, label: { x: 90, y: 45 } }, persisted: null,
+  });
 });
 
 if (failed) { console.error(failed + ' 个测试失败'); process.exit(1); }

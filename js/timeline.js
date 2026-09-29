@@ -9,54 +9,41 @@
 'use strict';
 
 window.Timeline = (function () {
-  const SIDEBAR_W = 224;   // 侧栏宽度（横向=剧情线栏；纵向=时间轴栏）
-  const RULER_H = 62;      // 横向模式标尺高度
-  const HEADER_H = 52;     // 纵向模式剧情线表头高度
-  const LANE_H = 68;       // 横向模式每道高度（默认，可逐线调整）
-  const LANE_W = 170;      // 纵向模式每道宽度
-  const BASE_PX = 110;
+  const Geometry = window.TimelineGeometry;
+  if (!Geometry) throw new Error('TimelineGeometry must be loaded before Timeline');
+  const { SIDEBAR_W, RULER_H, HEADER_H, LANE_H, LANE_W, BASE_PX } = Geometry.metrics;
   const MIN_ZOOM = 0.15;
   const MAX_ZOOM = 6;
   const MINOR_STEPS = [0.05, 0.1, 0.2, 0.25, 0.5, 1, 2, 5];
 
   const $ = U.$;
-  const isV = () => Store.state.layout === 'v';
+  const geometry = () => Geometry.create({ layout: Store.state.layout, zoom: Store.state.project.timeline.zoom });
+  const isV = () => geometry().isV();
 
   const zoom = () => Store.state.project.timeline.zoom || 1;
   const setZoom = z => { Store.state.project.timeline.zoom = U.clamp(z, MIN_ZOOM, MAX_ZOOM); };
-  const pxPerUnit = () => BASE_PX * zoom();
-  const unitToPx = u => u * pxPerUnit();
-  const pxToUnit = px => px / pxPerUnit();
+  const pxPerUnit = () => geometry().pxPerUnit();
+  const unitToPx = u => geometry().unitToPx(u);
+  const pxToUnit = px => geometry().pxToUnit(px);
   // 时间方向的内容长度（单位→像素）
-  const contentWidth = () => (Store.timelineExtent() + 1.5) * pxPerUnit();
+  const contentWidth = () => geometry().contentLength(Store.timelineExtent());
   const scrollEl = () => $('#tl-scroll');
   const canvasEl = () => $('#tl-canvas');
   const rulerInner = () => $('#tl-ruler-inner');
 
-  // 几何助手：横向/纵向共用
+  // Compatibility entry reads the current UI state on every call.
+  function viewportInput() {
+    const sc = scrollEl(), rect = sc.getBoundingClientRect();
+    return { left: rect.left, top: rect.top, scrollLeft: sc.scrollLeft, scrollTop: sc.scrollTop };
+  }
   const geom = {
-    isV,
-    // 时间轴起点在画布中的偏移（时间方向）
-    axisOffset: () => isV() ? HEADER_H : SIDEBAR_W,
-    // 轨道方向起点在画布中的偏移
-    crossOffset: () => isV() ? SIDEBAR_W : RULER_H,
-    // 事件交互时沿时间方向的客户端位移
-    clientDelta: (e, s) => (isV() ? e.clientY : e.clientX) - s,
-    clientPos: e => isV() ? e.clientY : e.clientX,
-    // 事件交互时沿轨道方向（垂直于时间轴）的客户端位置 / 位移
-    crossPos: e => isV() ? e.clientX : e.clientY,
-    crossDelta: (e, s) => (isV() ? e.clientX : e.clientY) - s,
-    // 鼠标位置→单位
-    unitFromClient: (cx, cy) => {
-      const sc = scrollEl();
-      const rect = sc.getBoundingClientRect();
-      const p = isV()
-        ? cy - rect.top + sc.scrollTop - HEADER_H
-        : cx - rect.left + sc.scrollLeft - SIDEBAR_W;
-      return pxToUnit(p);
-    },
-    // 单位→画布内“时间方向”像素
-    axisPx: u => u * pxPerUnit(),
+    isV, axisOffset: () => geometry().axisOffset(), crossOffset: () => geometry().crossOffset(),
+    clientDelta: (event, start) => geometry().clientDelta(event, start),
+    clientPos: event => geometry().clientPos(event), crossPos: event => geometry().crossPos(event),
+    crossDelta: (event, start) => geometry().crossDelta(event, start),
+    unitFromClient: (cx, cy) => geometry().unitFromClient(cx, cy, viewportInput()),
+    axisPx: unit => geometry().axisPx(unit),
+    centerScroll: (unit, viewportLength, scrollLength) => geometry().centerScroll(unit, viewportLength, scrollLength),
   };
 
   function pickStep(ppu) {
@@ -79,7 +66,7 @@ window.Timeline = (function () {
 
   /* ---------------- 均分 / 插入 / 删除节点 ---------------- */
   function evenBeats() {
-    Store.mutate('全局均分时间节点', () => Store.evenAllBeats());
+    Store.timelineEdits.evenAllBeats();
   }
 
   function insertBeatAfter(beatId) {
@@ -134,7 +121,7 @@ window.Timeline = (function () {
 
   /* ---------------- 播放头 ---------------- */
   function setPlayhead(u) {
-    Store.state.playhead = u;
+    Store.setPlayhead(u);
     renderPlayhead();
     Store.emit('playhead', u);
   }
@@ -300,7 +287,7 @@ window.Timeline = (function () {
         const v = prompt('组内拉伸比例（1 = 不变，1.5 = 放大 50%）：', '1');
         if (v == null) return;
         const f = parseFloat(v);
-        if (U.isNum(f)) Store.mutate('拉伸节点分组', () => Store.scaleBeatGroup(g.id, f));
+        if (U.isNum(f)) Store.timelineEdits.scaleBeatGroup(g.id, f);
       });
       band.addEventListener('mousedown', e => {
         if (e.button !== 0) return;
@@ -336,7 +323,7 @@ window.Timeline = (function () {
         const up = ev => {
           if (Math.abs(finalDelta) < 1e-9) { cleanup(true); return; }
           if (!cleanup(false)) return;
-          Store.mutate('平移节点分组', () => Store.moveBeatGroup(g.id, finalDelta));
+          if (!Store.timelineEdits.moveBeatGroup(g.id, finalDelta)) refresh();
         };
         const keydown = ev => {
           if (ev.key !== 'Escape') return;
@@ -354,7 +341,7 @@ window.Timeline = (function () {
           { label: g.locked ? '解锁分组' : '锁定分组', action: () => Store.mutate('设置分组锁定', () => Store.setBeatGroupLock(g.id, !g.locked)) },
           { label: '组内拉伸…', action: () => {
             const v = prompt('组内拉伸比例：', '1');
-            if (v != null && U.isNum(parseFloat(v))) Store.mutate('拉伸节点分组', () => Store.scaleBeatGroup(g.id, parseFloat(v)));
+            if (v != null && U.isNum(parseFloat(v))) Store.timelineEdits.scaleBeatGroup(g.id, parseFloat(v));
           } },
           { sep: true },
           { label: '解散分组', danger: true, action: () => Store.mutate('解散节点分组', () => Store.removeBeatGroup(g.id)) },
@@ -499,7 +486,7 @@ window.Timeline = (function () {
       const up = ev => {
         if (!cleanup(false) || canceled) return;
         if (moved && Math.abs(finalPos - startPos) >= 1e-9) {
-          Store.mutate('移动时间点', () => Store.moveBeat(beat.id, finalPos, mode));
+          if (!Store.timelineEdits.moveBeat(beat.id, finalPos, mode)) refresh();
         }
       };
       const keydown = ev => {
@@ -559,13 +546,14 @@ window.Timeline = (function () {
         ] : []),
         { sep: true },
         ...(selBeats.length >= 2 ? [
-          { label: '均分所选节点区间', action: () => Store.mutate('均分所选节点区间', () => Store.evenBeatRange(selBeats[0].id, selBeats[selBeats.length - 1].id)) },
+          { label: '均分所选节点区间', action: () => Store.timelineEdits.evenBeatRange(selBeats[0].id, selBeats[selBeats.length - 1].id) },
+          { label: '设置所选区间间距…', action: setSelectedRangeSpacing },
           { label: '按比例均分所选区间…', action: () => {
             const v = prompt('输入权重（如 1:2:3，与所选区间内段数对应）：', '1:1');
             if (v == null) return;
             const ws = v.split(/[:：,，]/).map(s => parseFloat(s.trim())).filter(U.isNum);
             if (!ws.length) { U.toast('权重无效', 'err'); return; }
-            Store.mutate('按比例均分节点区间', () => Store.scaleBeatRange(selBeats[0].id, selBeats[selBeats.length - 1].id, ws));
+            Store.timelineEdits.scaleBeatRange(selBeats[0].id, selBeats[selBeats.length - 1].id, ws);
           } },
         ] : []),
         { label: '设置与下一节点间距…', action: () => {
@@ -575,7 +563,7 @@ window.Timeline = (function () {
           const v = prompt('与「' + next.label + '」的间距（当前 ' + (next.pos - cur.pos).toFixed(2) + '）：', (next.pos - cur.pos).toFixed(2));
           if (v == null) return;
           const g = parseFloat(v);
-          if (U.isNum(g)) Store.mutate('设置节点间距', () => Store.setBeatGap(cur.id, g));
+          if (U.isNum(g)) Store.timelineEdits.setBeatGap(cur.id, g);
         } },
         { sep: true },
         { label: '均分所有节点', action: evenBeats },
@@ -588,10 +576,8 @@ window.Timeline = (function () {
   function zoomAt(clientX, clientY, factor) {
     const sc = scrollEl();
     const rect = sc.getBoundingClientRect();
-    let viewPos, scrollPos;
-    if (isV()) { viewPos = clientY - rect.top; scrollPos = sc.scrollTop; }
-    else { viewPos = clientX - rect.left; scrollPos = sc.scrollLeft; }
-    const unit = pxToUnit(scrollPos + viewPos - geom.axisOffset());
+    const viewPos = isV() ? clientY - rect.top : clientX - rect.left;
+    const unit = geometry().unitFromClient(clientX, clientY, { left: rect.left, top: rect.top, scrollLeft: sc.scrollLeft, scrollTop: sc.scrollTop });
     setZoom(zoom() * factor);
     Store.mutateSilent(() => {});
     const newP = geom.axisOffset() + unit * pxPerUnit();
@@ -632,6 +618,35 @@ window.Timeline = (function () {
       const d = p - sc.scrollLeft;
       if (d < pad || d > sc.clientWidth - pad) sc.scrollLeft = p - Math.max(pad, sc.clientWidth / 2);
     }
+  }
+
+  function centerOn(unit) {
+    const sc = scrollEl();
+    if (isV()) sc.scrollTop = geom.centerScroll(unit, sc.clientHeight, sc.scrollHeight);
+    else sc.scrollLeft = geom.centerScroll(unit, sc.clientWidth, sc.scrollWidth);
+  }
+
+  function movePlayheadToSelectedBlock() {
+    const selection = Store.state.selection;
+    const block = selection && selection.type === 'block' ? Store.blockById(selection.id) : null;
+    if (!block) { U.toast('请先选中一个事件块', 'err'); return false; }
+    setPlayhead(block.start);
+    centerOn(block.start);
+    U.toast('播放头已对齐所选事件块开头', 'ok');
+    return true;
+  }
+
+  function setSelectedRangeSpacing() {
+    const bs = Store.selectedBeats().sort((a, b) => a.pos - b.pos);
+    if (bs.length < 2) { U.toast('请先 Ctrl/Shift 多选至少两个时间节点', 'err'); return false; }
+    const current = (bs[bs.length - 1].pos - bs[0].pos) / (bs.length - 1);
+    const value = prompt('所选区间每一段的目标间距（首点固定，后续节点顺延）：', current.toFixed(2));
+    if (value == null) return false;
+    const gap = parseFloat(value);
+    if (!U.isNum(gap)) { U.toast('间距无效', 'err'); return false; }
+    const changed = Store.timelineEdits.setBeatRangeGap(bs[0].id, bs[bs.length - 1].id, gap);
+    U.toast(changed ? '已设置所选区间间距' : '所选区间间距没有变化', changed ? 'ok' : undefined);
+    return changed;
   }
 
   function unitFromClient(clientX, clientY) {
@@ -711,15 +726,10 @@ window.Timeline = (function () {
     }, { passive: false });
   }
 
-  /* ---------------- 整体刷新 ---------------- */
-  function refresh() {
-    ensureLayoutDOM();
-    renderRuler();
-    Tracks.render();
-    Flow.render();
-    renderPlayhead();
-    Store.emit('timeline-refreshed');
-  }
+  /* ---------------- 整体刷新（由 shell 注入编排） ---------------- */
+  let renderCoordinator;
+  function setRenderCoordinator(value) { renderCoordinator = value; }
+  function refresh() { return renderCoordinator.full(); }
 
   function init() {
     bindWheel();
@@ -735,16 +745,20 @@ window.Timeline = (function () {
     if (evenSel) evenSel.addEventListener('click', () => {
       const bs = Store.selectedBeats().sort((a, b) => a.pos - b.pos);
       if (bs.length < 2) { U.toast('请先 Ctrl/Shift 多选至少两个时间节点', 'err'); return; }
-      Store.mutate('均分所选节点区间', () => Store.evenBeatRange(bs[0].id, bs[bs.length - 1].id));
+      Store.timelineEdits.evenBeatRange(bs[0].id, bs[bs.length - 1].id);
       U.toast('已均分所选节点区间', 'ok');
     });
+    const spaceSel = $('#tl-space-selected');
+    if (spaceSel) spaceSel.addEventListener('click', setSelectedRangeSpacing);
     $('#tl-goto-playhead').addEventListener('click', () => {
       if (Store.state.playhead != null) {
-        ensureVisible(Store.state.playhead, 60);
+        centerOn(Store.state.playhead);
       } else {
         U.toast('还没有播放头：点击时间轴标尺放置播放头');
       }
     });
+    const selectedPlayhead = $('#tl-playhead-selected');
+    if (selectedPlayhead) selectedPlayhead.addEventListener('click', movePlayheadToSelectedBlock);
     const biApply = $('#bi-apply'), biCancel = $('#bi-cancel'), biClose = $('#beat-inspector-close');
     if (biApply) biApply.addEventListener('click', applyBeatInspector);
     if (biCancel) biCancel.addEventListener('click', closeBeatInspector);
@@ -761,11 +775,11 @@ window.Timeline = (function () {
   return {
     SIDEBAR_W, RULER_H, HEADER_H, LANE_H, LANE_W, BASE_PX,
     geom, isV, ensureLayoutDOM,
-    init, refresh, renderRuler, renderPlayhead,
+    init, refresh, setRenderCoordinator, renderRuler, renderPlayhead,
     zoom, pxPerUnit, unitToPx, pxToUnit,
-    contentWidth, setPlayhead, ensureVisible, fit,
+    contentWidth, setPlayhead, ensureVisible, centerOn, movePlayheadToSelectedBlock, fit,
     zoomIn, zoomOut, unitFromClient, evenBeats,
-    insertBeatAfter, insertBeatSmart, deleteBeat,
+    insertBeatAfter, insertBeatSmart, deleteBeat, setSelectedRangeSpacing,
     startPan,
   };
 })();

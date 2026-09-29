@@ -57,10 +57,28 @@ app.whenReady().then(async () => {
     result.empty = attempt(fixtures.empty, false); result.emptyUnchanged = unchanged();
     result.shape = attempt(fixtures.shape, false); result.shapeUnchanged = unchanged();
     result.save = attempt(fixtures.valid, true); result.saveUnchanged = unchanged();
+    result.nestedFailures = [];
+    for (const inactive of [false, true]) {
+      for (const kind of ['beat', 'timeline', 'track', 'block', 'note', 'tags', 'meta']) {
+        const candidate = JSON.parse(fixtures.valid), project = candidate.projects[0];
+        const file = inactive ? JSON.parse(JSON.stringify(project.files[0])) : project.files[0];
+        if (inactive) { file.id = 'inactive-invalid'; project.files.push(file); }
+        if (kind === 'beat') file.timeline.beats = [null];
+        if (kind === 'timeline') file.timeline = 'invalid';
+        if (kind === 'track') file.tracks = [null];
+        if (kind === 'block') file.blocks = [null];
+        if (kind === 'note') file.notes = [null];
+        if (kind === 'tags') file.tags = [123];
+        if (kind === 'meta') file.meta = 'invalid';
+        const trial = attempt(JSON.stringify(candidate), false);
+        result.nestedFailures.push({ kind, inactive, ok: !trial.ok && unchanged() });
+      }
+    }
     result.valid = attempt(fixtures.valid, false);
     result.validHistoryCleared = result.valid.ok && !Store.canUndo() && !Store.canRedo();
     result.validFile = Store.activeFile().id;
     result.validBody = Store.activeFile().blocks[0].html;
+    result.validPersistedEqual = localStorage.getItem('script-timeline-workspace-v2') === JSON.stringify(Store.workspace());
     const missingFiles = JSON.parse(fixtures.valid); delete missingFiles.projects[0].files;
     result.missingFiles = attempt(JSON.stringify(missingFiles), false);
     result.missingFilesNormalized = result.missingFiles.ok && Array.isArray(Store.workspace().projects[0].files) && Store.workspace().projects[0].files.length > 0;
@@ -95,6 +113,7 @@ app.whenReady().then(async () => {
     const result = await win.webContents.executeJavaScript(script, true);
     const bad = ['parse','empty','shape','save','projectParse','projectBad','projectSave','changeEnvelopeBad','changeMidFailure','changeSave'].some(k => result[k].ok) || !result.parseUnchanged || !result.emptyUnchanged || !result.shapeUnchanged || !result.saveUnchanged || !result.valid.ok || !result.validHistoryCleared || result.validFile !== 'fixture-file' || result.validBody !== '<p>固定正文</p>' || !result.missingFilesNormalized || !result.unknown.ok || !result.unknownKept || !result.projectParseUnchanged || !result.projectBadUnchanged || !result.projectSaveUnchanged || !result.projectSuccess || !result.legacySuccess || !result.changeEnvelopeBadUnchanged || !result.changeMidFailureUnchanged || !result.changeSaveUnchanged || !result.changeSuccessValid;
     if (bad) fail(JSON.stringify(result));
+    if (!result.validPersistedEqual || result.nestedFailures.some(trial => !trial.ok)) fail('nested activation safety: ' + JSON.stringify(result));
     if (consoleErrors.length || pageErrors.length) fail('console/page errors: ' + JSON.stringify({ consoleErrors, pageErrors }));
     console.log('REAL INDEX IMPORT TEST PASSED');
     clearTimeout(timeout);

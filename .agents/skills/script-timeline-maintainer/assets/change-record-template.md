@@ -1,4 +1,4 @@
-# NNN：改动名称
+﻿# RNNN：改动名称
 
 状态：OPEN
 类型：FEATURE / FIX / ARCHITECTURE / DATA / HARNESS / DECISION / DOCUMENTATION
@@ -16,6 +16,15 @@
 ## Git 授权
 
 默认无 commit/push 或其他 Git 写操作权限。
+
+## 中等切片检查
+
+- 完整职责或行为边界：
+- 真实生产调用者/入口（纯 Harness/文档/决策任务改填规则闭环）：
+- 直接契约测试：
+- 兼容回归：
+- 独立回滚：
+- 为什么不应再拆小或与其他任务合并：
 
 ## 条件字段
 

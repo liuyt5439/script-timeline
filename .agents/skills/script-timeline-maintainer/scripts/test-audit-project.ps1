@@ -7,20 +7,25 @@
   This script builds minimal fixture repositories in the system temp directory,
   runs the real audit script against them, and asserts what it must detect:
 
-    clean            -> exit 0, no FAIL, no drift
-    drift            -> unregistered record, status mismatch, version mismatch,
-                        unregistered test
-    quality          -> record missing required sections, unknown status value
-    orphan           -> docs/*.md missing from the AGENTS.md map
-    broken link      -> index row pointing at a missing file (FAIL)
-    commented test   -> a commented-out registration does not count
-    missing test ref -> TESTING.md referencing a nonexistent file
-    ack              -> audit-ack turns the version WARN into PASS
-    authority        -> phase/task/core/deferred/unique-authority invariants
-    no active task   -> an explicit empty activity is valid
-    recursive map    -> nested orphan documents are detected
-    current plan     -> INDEX may not own dynamic scheduling
-    strict           -> -Strict exits 1 when WARN exists
+    clean                -> exit 0, no FAIL, no drift
+    drift                -> unregistered record, status mismatch, version mismatch,
+                            unregistered test
+    quality              -> record missing required sections, unknown status value
+    orphan               -> docs/*.md missing from the AGENTS.md map
+    broken link          -> index row pointing at a missing file (FAIL)
+    commented test       -> a commented-out registration does not count
+    missing test ref     -> TESTING.md referencing a nonexistent file
+    ack                  -> audit-ack turns the version WARN into PASS
+    authority            -> phase/task/core/deferred/unique-authority invariants
+    no active task       -> an explicit empty activity is valid
+    recursive map        -> nested orphan documents are detected
+    current plan         -> INDEX may not own dynamic scheduling
+    strict               -> -Strict exits 1 when WARN exists
+    archived active      -> archived numeric record cannot be active task
+    disconnected archive -> archive era not reachable from root INDEX
+    duplicate ID         -> duplicate record ID across eras fails
+    wrong tier index     -> archived record in root index fails
+    unregistered R       -> unregistered R record fails
 
   ASCII-only on purpose: Windows PowerShell 5.1 decodes BOM-less scripts as ANSI,
   so Chinese anchors are built from code points at runtime.
@@ -37,9 +42,6 @@ $script:failures = 0
 
 function Anchor([int[]]$Codes) { return (-join ($Codes | ForEach-Object { [char]$_ })) }
 
-# Chinese anchors built from code points. Never write literal Chinese in a
-# BOM-less .ps1: Windows PowerShell 5.1 decodes it as ANSI and a trailing
-# multi-byte character can swallow the line break, merging the next line.
 $planAnchor = Anchor 0x5F53, 0x524D, 0x89C4, 0x5212, 0xFF1A              # current plan anchor
 $statusAnchor = Anchor 0x72B6, 0x6001, 0xFF1A                            # status line
 $fullColon = [char]0xFF1A
@@ -86,19 +88,25 @@ function New-FixtureRepo {
     [switch]$NoActiveTask,
     [switch]$NestedOrphan,
     [switch]$UnreachableTree,
-    [switch]$CurrentPlan
+    [switch]$CurrentPlan,
+    [switch]$ArchivedActive,
+    [switch]$DisconnectedArchive,
+    [switch]$DuplicateId,
+    [switch]$WrongTierIndex,
+    [switch]$UnregisteredR,
+    [switch]$ControlCharDoc
   )
 
   $dirs = @(
     'js',
     'docs/changes',
+    'docs/changes/archive/foundation-000-016',
     '.agents/skills/script-timeline-maintainer/assets',
     '.agents/skills/script-timeline-maintainer/scripts',
     'tests'
   )
   foreach ($dir in $dirs) { New-Item -ItemType Directory -Path (Join-Path $Root $dir) -Force | Out-Null }
 
-  # Document map must cover every docs/*.md file of the fixture.
   $map = @(
     '`docs/PROJECT.md`', '`docs/CURRENT_STATE.md`', '`docs/ARCHITECTURE.md`',
     '`docs/DATA_CONTRACT.md`', '`docs/INTERACTION_CONTRACTS.md`', '`docs/TESTING.md`',
@@ -119,6 +127,7 @@ function New-FixtureRepo {
   Set-Content -LiteralPath (Join-Path $Root 'package.json') -Value '{"name":"fixture","version":"1.0.0"}' -Encoding ASCII
   Set-Content -LiteralPath (Join-Path $Root 'docs/CHANGELOG.md') -Value "## v1.0.0`nfixture" -Encoding UTF8
   Set-Content -LiteralPath (Join-Path $Root 'docs/changes/README.md') -Value '# ledger rules' -Encoding UTF8
+  Set-Content -LiteralPath (Join-Path $Root 'docs/changes/archive/README.md') -Value "# archive`n`n[era](foundation-000-016/INDEX.md)" -Encoding UTF8
   Set-Content -LiteralPath (Join-Path $Root '.agents/skills/script-timeline-maintainer/assets/change-record-template.md') -Value '# template' -Encoding UTF8
   Set-Content -LiteralPath (Join-Path $Root 'tests/foo-test.js') -Value '// fixture' -Encoding ASCII
 
@@ -133,9 +142,10 @@ function New-FixtureRepo {
   $phase = 'phase-a'
   $architecturePhase = if ($MissingStage) { 'phase-other' } else { $phase }
   Set-Content -LiteralPath (Join-Path $Root 'docs/ARCHITECTURE.md') -Value ("# architecture`n`n$fieldPhaseName$fullColon $architecturePhase") -Encoding UTF8
-  $taskValue = '001'
-  if ($MissingTask) { $taskValue = '999' }
+  $taskValue = 'R001'
+  if ($MissingTask) { $taskValue = 'R999' }
   if ($NoActiveTask) { $taskValue = $valueNone }
+  if ($ArchivedActive) { $taskValue = '000' }
   $currentState = "# current state`n`n$fieldDynamicAuthority$fullColon$valueThisFile`n$fieldCurrentPhase$fullColon$phase`n$fieldCurrentTask$fullColon$taskValue"
   Set-Content -LiteralPath (Join-Path $Root 'docs/CURRENT_STATE.md') -Value $currentState -Encoding UTF8
 
@@ -150,12 +160,11 @@ function New-FixtureRepo {
     Set-Content -LiteralPath (Join-Path $Root '.agents/skills/script-timeline-maintainer/scripts/bad.ps1') -Value $badScript -Encoding UTF8
   }
 
-  # A well-formed DONE record: contract plus rollback package.
   $recordPhase = if ($StageMismatch) { 'phase-b' } else { $phase }
   $coreLine = if ($MissingCore) { '' } else { "$fieldCorePrinciple$fullColon fixture principle" }
   $scheduleLine = if ($DeferredActive) { "$fieldTaskSchedule${fullColon}DEFERRED" } else { '' }
   $record = @"
-# 001
+# R001
 
 $statusAnchor DONE
 $fieldType$fullColon FIXTURE
@@ -181,27 +190,74 @@ fixture
 ## Git $secGitAuth
 none
 "@
-  Set-Content -LiteralPath (Join-Path $Root 'docs/changes/001-x.md') -Value $record -Encoding UTF8
+  Set-Content -LiteralPath (Join-Path $Root 'docs/changes/R001-x.md') -Value $record -Encoding UTF8
+
+  $archiveDir = Join-Path $Root 'docs/changes/archive/foundation-000-016'
+  $archivedRecord = @"
+# 000
+
+$statusAnchor DONE
+$fieldType$fullColon FIXTURE
+$fieldRecordPhase$fullColon $recordPhase
+$coreLine
+
+## $secUserTask
+fixture
+
+## $secScope
+fixture
+
+## $secResult
+fixture
+
+## $secChangeList
+fixture
+
+## $secRollback
+fixture
+
+## Git $secGitAuth
+none
+"@
+  Set-Content -LiteralPath (Join-Path $archiveDir '000-a.md') -Value $archivedRecord -Encoding UTF8
+
+  $archiveIndexLines = @(
+    '# Archive Index',
+    '',
+    '| ID | Status | Title |',
+    '|---|---|---|',
+    '| [000](000-a.md) | DONE | a |'
+  )
+  if ($DuplicateId) {
+    $archiveIndexLines += '| [R001](000-a.md) | DONE | a |'
+  }
+  Set-Content -LiteralPath (Join-Path $archiveDir 'INDEX.md') -Value ($archiveIndexLines -join "`n") -Encoding UTF8
 
   $indexLines = @(
     '# Index',
     '',
     '| ID | Status | Title |',
     '|---|---|---|',
-    '| [001](001-x.md) | DONE | x |'
+    '| [R001](R001-x.md) | DONE | x |'
   )
+  if ($WrongTierIndex) {
+    $indexLines += '| [000](archive/foundation-000-016/000-a.md) | DONE | a |'
+  }
+  if (-not $DisconnectedArchive) {
+    $indexLines += ''
+    $indexLines += '[archive](archive/foundation-000-016/INDEX.md)'
+  }
 
+  if ($Drift -or $UnregisteredR) {
+    Set-Content -LiteralPath (Join-Path $Root 'docs/changes/R002-y.md') -Value "# R002`n`n$statusAnchor IMPLEMENTABLE" -Encoding UTF8
+  }
   if ($Drift) {
-    # record exists but is not registered
-    Set-Content -LiteralPath (Join-Path $Root 'docs/changes/002-y.md') -Value "# 002`n`n$statusAnchor IMPLEMENTABLE" -Encoding UTF8
-    # version source drift
     Set-Content -LiteralPath (Join-Path $Root 'docs/CHANGELOG.md') -Value "## v9.9.9`nfixture" -Encoding UTF8
-    # unregistered test
     Set-Content -LiteralPath (Join-Path $Root 'tests/extra-test.js') -Value '// fixture' -Encoding ASCII
   }
   if ($Quality) {
     $broken = @"
-# 002
+# R002
 
 $statusAnchor DONE
 
@@ -217,19 +273,19 @@ fixture
 ## Git $secGitAuth
 none
 "@
-    Set-Content -LiteralPath (Join-Path $Root 'docs/changes/002-y.md') -Value $broken -Encoding UTF8
-    Set-Content -LiteralPath (Join-Path $Root 'docs/changes/003-z.md') -Value "# 003`n`n$statusAnchor WIP" -Encoding UTF8
-    $indexLines += '| [002](002-y.md) | DONE | y |'
-    $indexLines += '| [003](003-z.md) | WIP | z |'
+    Set-Content -LiteralPath (Join-Path $Root 'docs/changes/R002-y.md') -Value $broken -Encoding UTF8
+    Set-Content -LiteralPath (Join-Path $Root 'docs/changes/R003-z.md') -Value "# R003`n`n$statusAnchor WIP" -Encoding UTF8
+    $indexLines += '| [R002](R002-y.md) | DONE | y |'
+    $indexLines += '| [R003](R003-z.md) | WIP | z |'
   }
   if ($Orphan) {
     Set-Content -LiteralPath (Join-Path $Root 'docs/ORPHAN.md') -Value '# orphan' -Encoding UTF8
   }
   if ($BrokenLink) {
-    $indexLines += '| [004](004-missing.md) | DONE | missing |'
+    $indexLines += '| [R004](R004-missing.md) | DONE | missing |'
   }
   if ($CurrentPlan) {
-    $indexLines += "$planAnchor 001"
+    $indexLines += "$planAnchor R001"
   }
 
   if ($DuplicateAuthority -or $NestedOrphan) {
@@ -250,13 +306,16 @@ none
     Set-Content -LiteralPath (Join-Path $orphanTree 'README.md') -Value "# internally mapped`n`n[note](note.md)" -Encoding UTF8
     Set-Content -LiteralPath (Join-Path $orphanTree 'note.md') -Value '# note' -Encoding UTF8
   }
+  if ($ControlCharDoc) {
+    $badDoc = '# control' + [string][char]7
+    Set-Content -LiteralPath (Join-Path $Root 'docs/PROJECT.md') -Value $badDoc -Encoding UTF8
+  }
 
   Set-Content -LiteralPath (Join-Path $Root 'docs/changes/INDEX.md') -Value ($indexLines -join "`n") -Encoding UTF8
 }
 
 function Invoke-Audit {
   param([string]$RepoRoot, [switch]$Strict)
-  # Hashtable splatting binds by name; array splatting would bind positionally.
   $auditArgs = @{ RepoRoot = $RepoRoot }
   if ($Strict) { $auditArgs['Strict'] = $true }
   $output = (& $AuditScript @auditArgs 2>&1 | Out-String)
@@ -287,7 +346,8 @@ try {
   Assert-True ($cleanResult.Output -notmatch 'missing required fields') 'clean fixture reports no missing record fields'
   Assert-True ($cleanResult.Output -notmatch 'missing from the AGENTS\.md map') 'clean fixture reports no orphan document'
   Assert-True ($cleanResult.Output -notmatch 'tests not registered') 'clean fixture reports no unregistered test'
-  Assert-True ($cleanResult.Output -match 'active task 001 belongs to the current phase') 'clean fixture links active task to current phase'
+  Assert-True ($cleanResult.Output -match 'active task R001 belongs to the current phase') 'clean fixture links active task to current phase'
+  Assert-True ($cleanResult.Output -match 'all 2 change records registered in their owning index \(1 active, 1 archived\)') 'clean fixture registers records in owning index'
 
   # case: drift
   $drift = New-Case -Root $root -Name 'drift' -Options @{ Drift = $true }
@@ -300,8 +360,8 @@ try {
   # case: record quality
   $quality = New-Case -Root $root -Name 'quality' -Options @{ Quality = $true }
   $qualityResult = Invoke-Audit -RepoRoot $quality
-  Assert-True ($qualityResult.Output -match 'change record 002 is missing required sections') 'detects record missing required sections'
-  Assert-True ($qualityResult.Output -match 'change record 003 has an unknown status: WIP') 'detects unknown status value'
+  Assert-True ($qualityResult.Output -match 'change record R002 is missing required sections') 'detects record missing required sections'
+  Assert-True ($qualityResult.Output -match 'change record R003 has an unknown status: WIP') 'detects unknown status value'
 
   # case: orphan document
   $orphan = New-Case -Root $root -Name 'orphan' -Options @{ Orphan = $true }
@@ -311,7 +371,7 @@ try {
   # case: broken index link
   $broken = New-Case -Root $root -Name 'broken' -Options @{ BrokenLink = $true }
   $brokenResult = Invoke-Audit -RepoRoot $broken
-  Assert-True ($brokenResult.Output -match '\[FAIL\] INDEX\.md row 004 points to a missing file') 'detects broken index link as FAIL'
+  Assert-True ($brokenResult.Output -match '\[FAIL\] INDEX\.md row R004 points to a missing file') 'detects broken index link as FAIL'
   Assert-True ($brokenResult.Code -eq 1) 'broken index link exits 1'
 
   # case: commented-out registration must not count
@@ -344,22 +404,22 @@ try {
   # case: active task must resolve to a record
   $missingTask = New-Case -Root $root -Name 'missing-task' -Options @{ MissingTask = $true }
   $missingTaskResult = Invoke-Audit -RepoRoot $missingTask
-  Assert-True ($missingTaskResult.Output -match 'active task 999 does not map to exactly one change record') 'detects missing active task record'
+  Assert-True ($missingTaskResult.Output -match 'active task R999 does not map to exactly one change record') 'detects missing active task record'
 
   # case: active task must belong to the current phase
   $stageMismatch = New-Case -Root $root -Name 'stage-mismatch' -Options @{ StageMismatch = $true }
   $stageMismatchResult = Invoke-Audit -RepoRoot $stageMismatch
-  Assert-True ($stageMismatchResult.Output -match "active task 001 belongs to 'phase-b', not current phase 'phase-a'") 'detects active task phase mismatch'
+  Assert-True ($stageMismatchResult.Output -match "active task R001 belongs to 'phase-b', not current phase 'phase-a'") 'detects active task phase mismatch'
 
   # case: active task must declare the core principle it serves
   $missingCore = New-Case -Root $root -Name 'missing-core' -Options @{ MissingCore = $true }
   $missingCoreResult = Invoke-Audit -RepoRoot $missingCore
-  Assert-True ($missingCoreResult.Output -match 'active task 001 does not declare the core principle it serves') 'detects active task missing core principle'
+  Assert-True ($missingCoreResult.Output -match 'active task R001 does not declare the core principle it serves') 'detects active task missing core principle'
 
   # case: deferred task cannot be active
   $deferred = New-Case -Root $root -Name 'deferred' -Options @{ DeferredActive = $true }
   $deferredResult = Invoke-Audit -RepoRoot $deferred
-  Assert-True ($deferredResult.Output -match 'deferred task 001 cannot be the active task') 'detects deferred active task'
+  Assert-True ($deferredResult.Output -match 'deferred task R001 cannot be the active task') 'detects deferred active task'
 
   # case: no active task is a valid idle state
   $noActive = New-Case -Root $root -Name 'no-active' -Options @{ NoActiveTask = $true }
@@ -387,6 +447,40 @@ try {
   $currentPlanResult = Invoke-Audit -RepoRoot $currentPlan
   Assert-True ($currentPlanResult.Output -match 'INDEX\.md still declares a current plan') 'detects dynamic current plan in INDEX'
   Assert-True ($currentPlanResult.Code -eq 1) 'INDEX current plan exits 1'
+
+  # case: archived record cannot be active task
+  $archivedActive = New-Case -Root $root -Name 'archived-active' -Options @{ ArchivedActive = $true }
+  $archivedActiveResult = Invoke-Audit -RepoRoot $archivedActive
+  Assert-True ($archivedActiveResult.Output -match 'archived record 000 cannot be the active task') 'detects archived record cannot be active task'
+  Assert-True ($archivedActiveResult.Code -eq 1) 'archived active task exits 1'
+
+  # case: root INDEX must navigate to archive era
+  $disconnected = New-Case -Root $root -Name 'disconnected-archive' -Options @{ DisconnectedArchive = $true }
+  $disconnectedResult = Invoke-Audit -RepoRoot $disconnected
+  Assert-True ($disconnectedResult.Output -match 'root INDEX\.md does not navigate to archive era') 'detects disconnected archive era'
+  Assert-True ($disconnectedResult.Code -eq 1) 'disconnected archive era exits 1'
+
+  # case: duplicate record ID across eras fails
+  $duplicateIdCase = New-Case -Root $root -Name 'duplicate-id' -Options @{ DuplicateId = $true }
+  $duplicateIdResult = Invoke-Audit -RepoRoot $duplicateIdCase
+  Assert-True ($duplicateIdResult.Output -match 'duplicate record ID detected') 'detects duplicate record ID'
+  Assert-True ($duplicateIdResult.Code -eq 1) 'duplicate record ID exits 1'
+
+  # case: archived record registered in root INDEX fails
+  $wrongTier = New-Case -Root $root -Name 'wrong-tier-index' -Options @{ WrongTierIndex = $true }
+  $wrongTierResult = Invoke-Audit -RepoRoot $wrongTier
+  Assert-True ($wrongTierResult.Output -match 'archived record\(s\) registered in root INDEX\.md') 'detects archived record registered in root index'
+  Assert-True ($wrongTierResult.Code -eq 1) 'archived record in root index exits 1'
+
+  # case: unregistered R record fails
+  $unregisteredRCase = New-Case -Root $root -Name 'unregistered-r' -Options @{ UnregisteredR = $true }
+  $unregisteredRResult = Invoke-Audit -RepoRoot $unregisteredRCase
+  Assert-True ($unregisteredRResult.Output -match 'change records not registered in INDEX\.md: R002-y\.md') 'detects unregistered R-series record'
+
+  # case: Markdown may be UTF-8 but must not contain invisible C0 controls
+  $controlCharCase = New-Case -Root $root -Name 'control-char-doc' -Options @{ ControlCharDoc = $true }
+  $controlCharResult = Invoke-Audit -RepoRoot $controlCharCase
+  Assert-True ($controlCharResult.Output -match 'Markdown files contain illegal control bytes: docs/PROJECT\.md') 'detects illegal control byte in Markdown guidance'
 
   # case: strict mode must fail on WARN
   $strictResult = Invoke-Audit -RepoRoot $drift -Strict

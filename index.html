@@ -54,8 +54,12 @@
       <div id="pp-project-list"></div>
     </div>
     <div class="pp-section">
+      <div class="pp-head"><span class="pp-title">内容</span></div>
+      <div id="pp-content-nav"></div>
+    </div>
+    <div class="pp-section">
       <div class="pp-head">
-        <span class="pp-title">文件</span>
+        <span class="pp-title">文件管理</span>
         <div class="pp-actions">
           <button id="pp-new-folder" title="新建文件夹">📁＋</button>
           <button id="pp-new-file" title="新建文件">📄＋</button>
@@ -79,6 +83,7 @@
       <button id="tl-add-beat" title="在两个节点之间插入新的时间节点并自动均分">＋ 节点</button>
       <button id="tl-even-beats" title="把所有时间节点重新均匀分布">均分</button>
       <button id="tl-even-selected" title="Ctrl/Shift 多选至少两个时间节点后，只均分它们之间的区间">均分所选</button>
+      <button id="tl-space-selected" title="固定首个所选节点，把所选区间内每一段设为指定间距">设置所选间距…</button>
       <span class="sep"></span>
       <span class="grp-label">结构</span>
       <button id="tl-add-track" title="添加一条剧情线（轨道）">＋ 剧情线</button>
@@ -96,6 +101,7 @@
       <button id="tl-tag-btn" title="标签追踪：查看某个角色 / 物品的专属时间线">🏷️ 标签</button>
       <button id="tl-multi-select" title="多选开关：开启后直接点击事件块即可加入 / 移出多选；也可以按住 Ctrl 或 Shift 点击临时多选">🖱 多选</button>
       <span class="sep"></span>
+      <button id="tl-playhead-selected" title="把播放头对齐当前所选事件块的开头，并居中显示">播放头到所选块</button>
       <button id="tl-goto-playhead" title="把播放头移动到视图中间">定位播放头</button>
       <button id="tl-layout" title="切换时间轴方向：横向 / 纵向">⇅ 纵向</button>
       <button id="tl-calendar" title="切换时间模式：抽象节拍 / 日历日期（节点右键可设置日期）">📅 日期</button>
@@ -398,6 +404,29 @@
 
 <script src="vendor/mammoth.browser.min.js"></script>
 <script src="js/util.js"></script>
+<script src="js/workspace-persistence.js"></script>
+<script src="js/workspace-repository.js"></script>
+<script src="js/edit-history.js"></script>
+<script src="js/edit-snapshots.js"></script>
+<script src="js/edit-transactions.js"></script>
+<script src="js/event-bus.js"></script>
+<script src="js/editor-session.js"></script>
+<script src="js/timeline-queries.js"></script>
+<script src="js/workspace-navigation.js"></script>
+<script src="js/outline-queries.js"></script>
+<script src="js/workspace-save-coordinator.js"></script>
+<script src="js/project-content-queries.js"></script>
+<script src="js/timeline-edit-model.js"></script>
+<script src="js/timeline-edit-commands.js"></script>
+<script src="js/library-entry-edit-model.js"></script>
+<script src="js/library-entry-edit-commands.js"></script>
+<script src="js/timeline-geometry.js"></script>
+<script src="js/block-edit-model.js"></script>
+<script src="js/block-edit-commands.js"></script>
+<script src="js/track-edit-model.js"></script>
+<script src="js/track-edit-commands.js"></script>
+<script src="js/outline-edit-model.js"></script>
+<script src="js/outline-edit-commands.js"></script>
 <script src="js/store.js"></script>
 <script src="js/editor.js"></script>
 <script src="js/library.js"></script>
@@ -408,6 +437,7 @@
 <script src="js/outline.js"></script>
 <script src="js/escape.js"></script>
 <script src="js/projects.js"></script>
+<script src="js/timeline-render-coordinator.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

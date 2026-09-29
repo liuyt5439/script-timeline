@@ -1,40 +1,87 @@
 /* ============================================================
    数据层 store.js
    - 数据模型（时间节点/轨道/事件块/连线/文档/便签）
-   - localStorage 自动保存、JSON 导入导出
-   - 撤销/重做（快照式历史栈）
+   - 自动保存、JSON 导入导出（持久化工作区由 WorkspaceRepository 适配）
+   - 编辑事务（快照/恢复由本层提供，流程由 EditTransactions 协调）
    - 轻量事件总线 + 示例剧本
    ============================================================ */
 'use strict';
 
 window.Store = (function () {
-  const LS_KEY = 'script-timeline-project-v1';   // 旧版单一项目（迁移用）
-  const WS_KEY = 'script-timeline-workspace-v2'; // 新版工作区（多项目/文件夹/文件/标签）
+  const Persistence = window.WorkspacePersistence;
+  if (!Persistence) throw new Error('WorkspacePersistence must be loaded before Store');
+  const RepositoryFactory = window.WorkspaceRepository;
+  if (!RepositoryFactory) throw new Error('WorkspaceRepository must be loaded before Store');
+  const Repository = RepositoryFactory.create(Persistence);
+  const History = window.EditHistory;
+  if (!History) throw new Error('EditHistory must be loaded before Store');
+  const SnapshotFactory = window.EditSnapshots;
+  if (!SnapshotFactory) throw new Error('EditSnapshots must be loaded before Store');
+  const TransactionFactory = window.EditTransactions;
+  if (!TransactionFactory) throw new Error('EditTransactions must be loaded before Store');
+  const Events = window.EventBus;
+  if (!Events) throw new Error('EventBus must be loaded before Store');
+  const SessionFactory = window.EditorSession;
+  if (!SessionFactory) throw new Error('EditorSession must be loaded before Store');
+  const TimelineQueryFactory = window.TimelineQueries;
+  if (!TimelineQueryFactory) throw new Error('TimelineQueries must be loaded before Store');
+  const WorkspaceNavigationFactory = window.WorkspaceNavigation;
+  if (!WorkspaceNavigationFactory) throw new Error('WorkspaceNavigation must be loaded before Store');
+  const OutlineQueryFactory = window.OutlineQueries;
+  if (!OutlineQueryFactory) throw new Error('OutlineQueries must be loaded before Store');
+  const WorkspaceSaveFactory = window.WorkspaceSaveCoordinator;
+  if (!WorkspaceSaveFactory) throw new Error('WorkspaceSaveCoordinator must be loaded before Store');
+  const ProjectContentQueryFactory = window.ProjectContentQueries;
+  if (!ProjectContentQueryFactory) throw new Error('ProjectContentQueries must be loaded before Store');
 
-  const state = {
+  const BeatEdits = window.TimelineEditModel;
+  if (!BeatEdits) throw new Error('TimelineEditModel must be loaded before Store');
+  const BeatCommandFactory = window.TimelineEditCommands;
+  if (!BeatCommandFactory) throw new Error('TimelineEditCommands must be loaded before Store');
+
+  const EntryEdits = window.LibraryEntryEditModel;
+  if (!EntryEdits) throw new Error('LibraryEntryEditModel must be loaded before Store');
+  const EntryCommandFactory = window.LibraryEntryEditCommands;
+  if (!EntryCommandFactory) throw new Error('LibraryEntryEditCommands must be loaded before Store');
+
+  const BlockEdits = window.BlockEditModel;
+  const BlockCommandFactory = window.BlockEditCommands;
+  if (!BlockEdits || !BlockCommandFactory) throw new Error('Block edit dependencies must be loaded before Store');
+
+  const TrackEdits = window.TrackEditModel;
+  const TrackCommandFactory = window.TrackEditCommands;
+  if (!TrackEdits || !TrackCommandFactory) throw new Error('Track edit dependencies must be loaded before Store');
+
+  const OutlineEdits = window.OutlineEditModel;
+  const OutlineCommandFactory = window.OutlineEditCommands;
+  if (!OutlineEdits || !OutlineCommandFactory) throw new Error('Outline edit dependencies must be loaded before Store');
+
+  const state = Object.assign({
     workspace: null,       // 工作区：{ projects:[...], activeProjectId, activeFileId }
     project: null,         // 当前打开的文件内容（兼容旧代码，始终等于工作区里的活动文件对象）
-    selection: null,      // {type:'block'|'track'|'link'|'beat', id}
-    blockSet: new Set(),  // 多选的事件块 id（Ctrl/Shift 点击加入）
-    beatSet: new Set(),   // 多选的时间点 id
-    playhead: null,       // 播放头位置（单位）
-    focusTrack: null,     // 聚焦的轨道 id
-    linkFrom: null,       // 连线模式的起点块 id
-    orderMode: false,     // 顺序浏览模式
-    trackTag: null,       // 标签追踪：只显示含该标签的事件块
-    layout: 'h',          // 时间轴方向：h 横向 / v 纵向
-    linkedMode: true,     // 兼容字段（旧：联动拖动开关）
-    beatMode: 'ripple',   // 时间点拖动：ripple（默认，后点整体平移）| linked（旧联动）| independent
-    multiSelectMode: false, // 多选开关：开启后普通点击即加入/移出事件块多选
-  };
+  }, SessionFactory.createState());
+  const session = { baseline: null, startAt: null, projectId: null };
+  let loadProblem = null;
+  const loadProtectionMessage = '原始存档加载失败，已暂停保存。请先导出原始存档，再导入有效的工作区恢复。';
 
-  const history = { undo: [], redo: [], max: 120 };
-  const listeners = {};
-  const on = (ev, fn) => {
-    (listeners[ev] = listeners[ev] || []).push(fn);
-    return () => { listeners[ev] = listeners[ev].filter(f => f !== fn); };
-  };
-  const emit = (ev, data, ...args) => (listeners[ev] || []).forEach(fn => { try { fn(data, ...args); } catch (e) { console.error(e); } });
+  function workspaceLoadFailure() {
+    return loadProblem && { source: loadProblem.source, message: loadProblem.message, hasRawText: typeof loadProblem.text === 'string' };
+  }
+
+  function exportFailedWorkspaceText() {
+    if (!loadProblem || typeof loadProblem.text !== 'string') throw new Error('原始存档当前不可读取，请先恢复存储访问后重新打开');
+    return loadProblem.text;
+  }
+
+  function assertWorkspaceWritable() {
+    if (loadProblem) throw new Error(loadProtectionMessage);
+  }
+
+  const history = History.create(120);
+  const events = Events.create();
+  const on = events.on;
+  const emit = events.emit;
+  const editorSession = SessionFactory.create({ state, emit });
 
   /* ---------------- 事件类型 ---------------- */
   const TYPES = [
@@ -49,6 +96,7 @@ window.Store = (function () {
     { id: 'note',       name: '备注',   color: '#64748b' },
   ];
   const typeById = id => TYPES.find(t => t.id === id) || TYPES[0];
+  const timelineQueries = TimelineQueryFactory.create({ state, isNum: U.isNum, typeById });
 
   const NOTE_COLORS = ['#fde047', '#93c5fd', '#86efac', '#f9a8d4', '#fdba74', '#c4b5fd', '#a5f3fc', '#fecaca'];
 
@@ -266,47 +314,30 @@ window.Store = (function () {
   }
 
   /* ---------------- 历史（撤销/重做） ---------------- */
-  // 快照同时包含当前文件 + 当前项目下的资料库 / 大纲（都是项目级数据）
-  const snapshot = () => JSON.parse(JSON.stringify({
-    file: state.project,
-    lib: activeProject() ? activeProject().library : null,
-    outline: activeProject() ? activeProject().outline : null,
-  }));
-
-  // 应用历史快照：直接就地覆盖现有对象，保持与工作区数组的引用一致
-  function applySnapshot(s) {
-    if (!s) return;
-    if (s.file) Object.assign(state.project, normalize(s.file));
-    const ap = activeProject();
-    if (ap && s.lib) ap.library = normalizeLibrary(s.lib);
-    if (ap && s.outline) ap.outline = normalizeOutline(s.outline);
-    if (state.project && state.project.meta) state.project.meta.updatedAt = new Date().toISOString();
-  }
+  const editSnapshots = SnapshotFactory.create({
+    normalizeFile: normalize,
+    normalizeLibrary,
+    normalizeOutline,
+    now: () => new Date().toISOString(),
+  });
+  const snapshot = () => editSnapshots.capture(state.project, activeProject());
+  const applySnapshot = value => editSnapshots.restore(state.project, activeProject(), value);
 
   function mutate(label, fn) {
-    history.undo.push({ label, data: snapshot() });
-    if (history.undo.length > history.max) history.undo.shift();
-    history.redo.length = 0;
-    fn(state.project);
-    touch();
+    transactions.run(label, () => fn(state.project));
   }
 
   // 静默修改：不记入历史（如文档打字、便签内容），只触发变更与自动保存
   // opts.skipRefresh: true 表示不需要重绘时间轴（如便签/文档打字时）
   function mutateSilent(fn, opts) {
-    fn(state.project);
-    touch(Object.assign({ label: 'silent' }, opts));
+    transactions.runSilent(() => fn(state.project), Object.assign({ label: 'silent' }, opts));
   }
 
   // 资料库 / 大纲：项目级数据变更（记入撤销历史）
   function mutateLib(label, fn) {
     const ap = activeProject();
     if (!ap) return;
-    history.undo.push({ label, data: snapshot() });
-    if (history.undo.length > history.max) history.undo.shift();
-    history.redo.length = 0;
-    fn(ap.library, ap.outline);
-    touch();
+    transactions.run(label, () => fn(ap.library, ap.outline));
     emit('lib', {});
   }
 
@@ -314,8 +345,7 @@ window.Store = (function () {
   function mutateLibSilent(fn, opts) {
     const ap = activeProject();
     if (!ap) return;
-    fn(ap.library, ap.outline);
-    touch(Object.assign({ label: 'lib-silent' }, opts));
+    transactions.runSilent(() => fn(ap.library, ap.outline), Object.assign({ label: 'lib-silent' }, opts));
     emit('lib', Object.assign({ silent: true }, opts));
   }
 
@@ -331,118 +361,54 @@ window.Store = (function () {
     scheduleSave();
   }
 
+  const transactions = TransactionFactory.create({
+    history,
+    capture: snapshot,
+    restore: applySnapshot,
+    captureRollback: data => {
+      const project = activeProject();
+      return {
+        data,
+        workspaceMeta: JSON.parse(JSON.stringify(state.workspace.meta)),
+        hasProjectUpdatedAt: Object.prototype.hasOwnProperty.call(project, 'updatedAt'),
+        projectUpdatedAt: project.updatedAt,
+      };
+    },
+    rollback: before => {
+      const project = activeProject();
+      editSnapshots.restoreExact(state.project, project, before.data);
+      state.workspace.meta = before.workspaceMeta;
+      if (before.hasProjectUpdatedAt) project.updatedAt = before.projectUpdatedAt;
+      else delete project.updatedAt;
+    },
+    commit: touch,
+    replay: direction => {
+      emit('change', { label: direction });
+      emit('lib', {});
+      scheduleSave();
+    },
+  });
+
   function undo() {
-    const e = history.undo.pop();
-    if (!e) return;
-    history.redo.push({ label: e.label, data: snapshot() });
-    applySnapshot(e.data);
-    emit('change', { label: 'undo' });
-    emit('lib', {});
-    scheduleSave();
+    transactions.undo();
   }
 
   function redo() {
-    const e = history.redo.pop();
-    if (!e) return;
-    history.undo.push({ label: e.label, data: snapshot() });
-    applySnapshot(e.data);
-    emit('change', { label: 'redo' });
-    emit('lib', {});
-    scheduleSave();
+    transactions.redo();
   }
 
-  const canUndo = () => history.undo.length > 0;
-  const canRedo = () => history.redo.length > 0;
+  const canUndo = () => transactions.canUndo();
+  const canRedo = () => transactions.canRedo();
 
   /* ---------------- 选择（支持 Ctrl/Shift 多选事件块 / 时间点） ---------------- */
-  function select(sel, opts) {
-    state.selection = sel;
-    if (sel && sel.type === 'block') {
-      if (opts && opts.additive) {
-        // Ctrl/Shift 点击或「多选」开关开启：切换该块是否加入多选集合
-        if (state.blockSet.has(sel.id)) {
-          state.blockSet.delete(sel.id);
-          const remaining = Array.from(state.blockSet);
-          state.selection = remaining.length
-            ? { type: 'block', id: remaining[remaining.length - 1] }
-            : null;
-        } else {
-          state.blockSet.add(sel.id);
-          state.selection = sel;
-        }
-      } else if (opts && opts.keepSet) {
-        state.blockSet.add(sel.id);
-      } else {
-        state.blockSet.clear();
-        state.blockSet.add(sel.id);
-      }
-    } else if (sel && sel.type === 'beat') {
-      if (opts && opts.additive) {
-        if (state.beatSet.has(sel.id)) {
-          state.beatSet.delete(sel.id);
-          const remaining = Array.from(state.beatSet);
-          state.selection = remaining.length
-            ? { type: 'beat', id: remaining[remaining.length - 1] }
-            : null;
-        } else {
-          state.beatSet.add(sel.id);
-          state.selection = sel;
-        }
-      } else if (opts && opts.keepSet) {
-        state.beatSet.add(sel.id);
-      } else {
-        state.beatSet.clear();
-        state.beatSet.add(sel.id);
-      }
-    } else {
-      // 选中轨道/连线/取消选择时，退出事件块与时间点多选
-      if (!sel || (sel.type !== 'block' && sel.type !== 'beat')) {
-        state.blockSet.clear();
-        state.beatSet.clear();
-      }
-    }
-    emit('selection', sel);
-  }
-
-  function isBlockSelected(id) {
-    return state.blockSet.has(id) || !!(state.selection && state.selection.type === 'block' && state.selection.id === id);
-  }
-
-  function selectedBlockIds() {
-    const ids = Array.from(state.blockSet);
-    if (state.selection && state.selection.type === 'block') ids.push(state.selection.id);
-    return Array.from(new Set(ids));
-  }
-
-  function selectedBlocks() {
-    const p = state.project;
-    if (!p) return [];
-    return selectedBlockIds().map(id => p.blocks.find(b => b.id === id)).filter(Boolean);
-  }
-
-  function isBeatSelected(id) {
-    return state.beatSet.has(id) || !!(state.selection && state.selection.type === 'beat' && state.selection.id === id);
-  }
-
-  function selectedBeatIds() {
-    const ids = Array.from(state.beatSet);
-    if (state.selection && state.selection.type === 'beat') ids.push(state.selection.id);
-    return Array.from(new Set(ids));
-  }
-
-  function selectedBeats() {
-    const p = state.project;
-    if (!p) return [];
-    const map = {};
-    p.timeline.beats.forEach(b => { map[b.id] = b; });
-    return selectedBeatIds().map(id => map[id]).filter(Boolean);
-  }
-
-  function selectedBlock() {
-    const s = state.selection;
-    if (!s || s.type !== 'block') return null;
-    return state.project.blocks.find(b => b.id === s.id) || null;
-  }
+  const select = editorSession.select;
+  const selectedBlock = editorSession.selectedBlock;
+  const isBlockSelected = editorSession.isBlockSelected;
+  const selectedBlockIds = editorSession.selectedBlockIds;
+  const selectedBlocks = editorSession.selectedBlocks;
+  const isBeatSelected = editorSession.isBeatSelected;
+  const selectedBeatIds = editorSession.selectedBeatIds;
+  const selectedBeats = editorSession.selectedBeats;
 
   /* ---------------- 工作区：多项目 / 文件夹 / 文件 ---------------- */
   const PROJECT_COLORS = ['#4f8cff', '#22c55e', '#ef4444', '#eab308', '#a855f7', '#06b6d4', '#f97316', '#ec4899'];
@@ -615,46 +581,24 @@ window.Store = (function () {
     return w;
   }
 
-  // 设置整个工作区，并把当前活动文件挂到 state.project（与旧代码共用）
-  function setWorkspace(ws) {
-    state.workspace = normalizeWorkspace(ws);
-    const ap = state.workspace.projects.find(x => x.id === state.workspace.activeProjectId) || state.workspace.projects[0];
-    const file = ap.files.find(x => x.id === state.workspace.activeFileId) || ap.files[0];
-    state.workspace.activeProjectId = ap.id;
-    state.workspace.activeFileId = file.id;
-    history.undo.length = 0;
-    history.redo.length = 0;
-    setProject(file);
-    resetSessionBaseline();
-    emit('workspace', state.workspace);
-  }
-
-  function activeProject() {
-    if (!state.workspace) return null;
-    return state.workspace.projects.find(x => x.id === state.workspace.activeProjectId) || state.workspace.projects[0] || null;
-  }
-
-  const activeFile = () => state.project;
-  const engineOf = f => (f && f.engine === 'escape') ? 'escape' : 'timeline';
-
-  // 切换到某个文件（state.project 将指向该文件对象）
-  function setActiveFile(fileId, projectId) {
-    const ws = state.workspace;
-    let ap = projectId ? ws.projects.find(x => x.id === projectId) : activeProject();
-    if (!ap) ap = ws.projects[0];
-    let file = ap.files.find(f => f.id === fileId) || ap.files[0];
-    ws.activeProjectId = ap.id;
-    ws.activeFileId = file.id;
-    history.undo.length = 0;
-    history.redo.length = 0;
-    state.trackTag = null;
-    state.focusTrack = null;
-    state.playhead = null;
-    state.selection = null;
-    setProject(file);
-    if (session.projectId !== ap.id) resetSessionBaseline();
-    emit('workspace', ws);
-  }
+  const workspaceNavigation = WorkspaceNavigationFactory.create({
+    state,
+    normalizeWorkspace,
+    clearTransactions: transactions.clear,
+    resetEditorSession: editorSession.resetForFileSwitch,
+    prepareProject: normalize,
+    setProject: file => { state.project = file; emit('project', file); },
+    prepareSessionBaseline: project => JSON.parse(JSON.stringify(project)),
+    resetSessionBaseline,
+    getSessionProjectId: () => session.projectId,
+    emit,
+  });
+  const workspace = workspaceNavigation.workspace;
+  const activeProject = workspaceNavigation.activeProject;
+  const activeFile = workspaceNavigation.activeFile;
+  const engineOf = workspaceNavigation.engineOf;
+  const setWorkspace = workspaceNavigation.setWorkspace;
+  const setActiveFile = workspaceNavigation.setActiveFile;
 
   const wsTouch = () => { scheduleSave(); emit('workspace', state.workspace); };
 
@@ -762,40 +706,34 @@ window.Store = (function () {
     if (f) { f.tags = Array.isArray(tags) ? tags.map(t => t.trim()).filter(Boolean) : []; wsTouch(); }
   }
 
-  // 当前项目内所有“文件级标签”及其计数（用于项目面板）
-  function allFileTags() {
-    const ap = activeProject();
-    if (!ap) return [];
-    const map = {};
-    ap.files.forEach(f => (f.tags || []).forEach(t => {
-      const k = t.trim();
-      if (k) map[k] = (map[k] || 0) + 1;
-    }));
-    return Object.keys(map)
-      .sort((a, b) => map[b] - map[a] || a.localeCompare(b, 'zh'))
-      .map(name => ({ name, count: map[name] }));
-  }
-
   /* ---------------- 资料库（项目级） ---------------- */
-  const library = () => activeProject() ? activeProject().library : null;
-  const outline = () => activeProject() ? activeProject().outline : null;
-
-  function libCategoryById(id) {
-    const l = library();
-    return l && l.categories.find(c => c.id === id) || null;
-  }
-
-  function libEntryById(id) {
-    const l = library();
-    return l && l.entries.find(e => e.id === id) || null;
-  }
-
-  // 条目所在的分类名（无分类显示「未分类」）
-  function libEntryCategory(e) {
-    if (!e || !e.categoryId) return { id: null, name: '未分类', icon: '🗂️' };
-    const c = libCategoryById(e.categoryId);
-    return c || { id: null, name: '未分类', icon: '🗂️' };
-  }
+  const projectContentQueries = ProjectContentQueryFactory.create({
+    getActiveProject: activeProject,
+    stripHtml: U.stripHtml,
+  });
+  const allFileTags = projectContentQueries.allFileTags;
+  const library = projectContentQueries.library;
+  const libCategoryById = projectContentQueries.categoryById;
+  const libEntryById = projectContentQueries.entryById;
+  const libEntryCategory = projectContentQueries.entryCategory;
+  const searchProject = projectContentQueries.searchProject;
+  const libraryEdits = EntryCommandFactory.create({
+    model: EntryEdits, getLibrary: library, templates: LIB_TEMPLATES, uid: U.uid,
+    mutate: mutateLib, mutateSilent: mutateLibSilent, feedback: U.toast,
+  });
+  const outlineQueries = OutlineQueryFactory.create({
+    getActiveProject: activeProject,
+    types: OUTLINE_TYPES,
+    colors: OUTLINE_COLORS,
+  });
+  const outline = outlineQueries.outline;
+  const outlineNodeById = outlineQueries.nodeById;
+  const outlineChildren = outlineQueries.children;
+  const outlineTop = outlineQueries.top;
+  const outlineTypeById = outlineQueries.typeById;
+  const outlineChildTypes = outlineQueries.childTypes;
+  const outlineEffectiveColor = outlineQueries.effectiveColor;
+  const outlineNextSort = outlineQueries.nextSort;
 
   function createLibCategory(name, icon) {
     const l = library();
@@ -854,74 +792,11 @@ window.Store = (function () {
   }
 
   // 切换条目模板：合并预设字段，保留自定义字段
-  function setLibEntryTemplate(id, template) {
-    const e = libEntryById(id);
-    if (!e) return;
-    mutateLib('切换条目模板', () => {
-      e.template = LIB_TEMPLATES[template] ? template : '';
-      const preset = LIB_TEMPLATES[e.template] || LIB_TEMPLATES[''];
-      const known = new Set(Object.values(LIB_TEMPLATES).flatMap(t => t.fields.map(f => f[0])));
-      const keep = new Set(preset.fields.map(f => f[0]));
-      // 移除旧模板预设字段（保留自定义字段）
-      e.fields = (e.fields || []).filter(f => !known.has(f.id) || keep.has(f.id));
-      // 补充新模板缺失字段
-      const have = new Set(e.fields.map(f => f.id));
-      preset.fields.forEach(([fid, label]) => {
-        if (!have.has(fid)) e.fields.push({ id: fid, label, value: '' });
-      });
-    });
-  }
+  function setLibEntryTemplate(id, template) { libraryEdits.setTemplate(id, template); }
 
-  function moveLibEntry(id, categoryId) {
-    const e = libEntryById(id);
-    if (e) mutateLib('移动条目', () => { e.categoryId = categoryId || null; });
-  }
+  function moveLibEntry(id, categoryId) { libraryEdits.move(id, categoryId); }
 
   /* ---------------- 大纲（项目级） ---------------- */
-  function outlineNodeById(id) {
-    const o = outline();
-    return o && o.nodes.find(n => n.id === id) || null;
-  }
-
-  function outlineChildren(parentId) {
-    const o = outline();
-    if (!o) return [];
-    return o.nodes.filter(n => (n.parent || null) === (parentId || null))
-      .sort((a, b) => (a.sort || 0) - (b.sort || 0) || a.id.localeCompare(b.id));
-  }
-
-  function outlineTop() {
-    return outlineChildren(null);
-  }
-
-  function outlineTypeById(id) {
-    return OUTLINE_TYPES.find(t => t.id === id) || OUTLINE_TYPES[2];
-  }
-
-  // 节点可用的子节点类型（幕→章节→节拍，节拍可再细分）
-  function outlineChildTypes(typeId) {
-    const i = OUTLINE_TYPES.findIndex(t => t.id === typeId);
-    if (i < 0) return ['chapter'];
-    return [OUTLINE_TYPES[Math.min(i + 1, OUTLINE_TYPES.length - 1)].id];
-  }
-
-  function outlineEffectiveColor(n) {
-    let cur = n;
-    const seen = new Set();
-    while (cur) {
-      if (seen.has(cur.id)) break;
-      seen.add(cur.id);
-      if (cur.color) return cur.color;
-      cur = cur.parent ? outlineNodeById(cur.parent) : null;
-    }
-    return OUTLINE_COLORS[0];
-  }
-
-  function outlineNextSort(parentId) {
-    const kids = outlineChildren(parentId);
-    return kids.length ? Math.max(...kids.map(k => k.sort || 0)) + 1 : 0;
-  }
-
   function createOutlineNode(parentId, type, title) {
     const o = outline();
     if (!o) return null;
@@ -952,115 +827,67 @@ window.Store = (function () {
     });
   }
 
-  // 移动节点：pos = 'before' | 'after' | 'inside'，target 为目标节点 id
-  function moveOutlineNode(id, targetId, pos) {
-    const o = outline();
-    const n = outlineNodeById(id);
-    const t = outlineNodeById(targetId);
-    if (!o || !n || !t || n.id === t.id) return;
-    mutateLib('移动大纲节点', () => {
-      const tType = OUTLINE_TYPES.findIndex(x => x.id === t.type);
-      const nType = OUTLINE_TYPES.findIndex(x => x.id === n.type);
-      if (pos === 'inside') {
-        // 目标必须是更上层，且不能形成环
-        if (tType >= nType) return;
-        let anc = t;
-        const seen = new Set([id]);
-        while (anc) {
-          if (anc.id === id) return;
-          if (seen.has(anc.id)) return;
-          seen.add(anc.id);
-          anc = anc.parent ? outlineNodeById(anc.parent) : null;
-        }
-        n.parent = t.id;
-        n.sort = outlineNextSort(t.id);
-      } else {
-        // before / after：与目标成为兄弟（目标类型不同则改为目标父级下）
-        const parentId = (tType > nType) ? t.id : t.parent;
-        const siblings = outlineChildren(parentId);
-        const sibs = siblings.filter(s => s.id !== id);
-        const ti = sibs.findIndex(s => s.id === t.id);
-        if (ti < 0) return;
-        const at = pos === 'before' ? ti : ti + 1;
-        n.parent = parentId;
-        sibs.splice(at, 0, n);
-        sibs.forEach((s, i) => { s.sort = i; });
-      }
-    });
-  }
+  const outlineEdits = OutlineCommandFactory.create({ model: OutlineEdits, types: OUTLINE_TYPES, getOutline: outline, mutate: mutateLib, mutateSilent: mutateLibSilent });
 
-  // 设置大纲节点颜色（含其后代清色，保证按幕着色直观）
-  function setOutlineColor(id, color) {
-    const o = outline();
-    const n = outlineNodeById(id);
-    if (!o || !n) return;
-    mutateLib('设置大纲幕色', () => {
-      n.color = color;
-      const walk = pid => outlineChildren(pid).forEach(k => { k.color = ''; walk(k.id); });
-      walk(id);
-    });
-  }
+  function moveOutlineNode(id, targetId, pos) { outlineEdits.move(id, targetId, pos); }
+
+  function setOutlineColor(id, color) { outlineEdits.setColor(id, color); }
 
   /* ---------------- 保存 / 加载 ---------------- */
-  const scheduleSave = U.debounce(() => {
-    try {
-      localStorage.setItem(WS_KEY, JSON.stringify(state.workspace));
-      emit('saved');
-    } catch (e) {
-      console.error('保存失败', e);
-      U.toast('保存失败：' + e.message, 'err');
-    }
-  }, 400);
-
-  const flushSave = () => {
-    try {
-      localStorage.setItem(WS_KEY, JSON.stringify(state.workspace));
-      emit('saved');
-      return true;
-    } catch (e) {
-      U.toast('保存失败：' + e.message, 'err');
-      return false;
-    }
-  };
+  const saveCoordinator = WorkspaceSaveFactory.create({
+    repository: Repository,
+    getWorkspace: () => state.workspace,
+    emit,
+    toast: (...args) => U.toast(...args),
+    logError: (...args) => console.error(...args),
+    debounce: U.debounce,
+    delay: 400,
+    getSaveBlockReason: () => loadProblem && loadProtectionMessage,
+  });
+  const scheduleSave = saveCoordinator.scheduleSave;
+  const flushSave = saveCoordinator.save;
 
   function load() {
     let ws = null;
+    let raw = null;
+    let source = 'workspace';
+    editorSession.resetForLoad();
     try {
-      const raw = localStorage.getItem(WS_KEY);
-      if (raw) ws = JSON.parse(raw);
-    } catch (e) { console.warn('读取工作区失败，使用示例项目', e); }
-
-    // 迁移旧版单一项目（v1）
-    if (!ws) {
-      try {
-        const raw = localStorage.getItem(LS_KEY);
-        if (raw) {
-          const old = JSON.parse(raw);
-          if (old && Array.isArray(old.tracks) && Array.isArray(old.blocks)) {
-            const f = emptyFile((old.meta && old.meta.title) || '剧本');
-            Object.assign(f, normalize(old));
-            ws = {
-              version: 2,
-              meta: { updatedAt: new Date().toISOString() },
-              projects: [{
-                id: 'p1',
-                name: (old.meta && old.meta.title) || '我的项目',
-                color: PROJECT_COLORS[0],
-                folders: [],
-                files: [f],
-              }],
-              activeProjectId: 'p1',
-              activeFileId: f.id,
-            };
-          }
+      ws = Repository.readWorkspace(text => { raw = text; });
+      // 只有存储键缺失才尝试旧档；损坏或空文本不等于不存在。
+      if (raw === null) {
+        source = 'legacy';
+        const old = Repository.readLegacyProject(text => { raw = text; });
+        if (raw !== null) {
+          if (!old || !Array.isArray(old.tracks) || !Array.isArray(old.blocks)) throw new Error('旧版项目结构无效');
+          const f = emptyFile((old.meta && old.meta.title) || '剧本');
+          Object.assign(f, normalize(old));
+          ws = {
+            version: 2,
+            meta: { updatedAt: new Date().toISOString() },
+            projects: [{
+              id: 'p1',
+              name: (old.meta && old.meta.title) || '我的项目',
+              color: PROJECT_COLORS[0],
+              folders: [],
+              files: [f],
+            }],
+            activeProjectId: 'p1',
+            activeFileId: f.id,
+          };
         }
-      } catch (e) { console.warn('旧版数据迁移失败', e); }
+      } else {
+        validateWorkspaceImportShape(ws);
+      }
+      setWorkspace(ws || sampleWorkspace());
+      loadProblem = null;
+      emit('load-status', null);
+    } catch (error) {
+      loadProblem = { source, message: error.message, text: raw };
+      console.warn('原始存档加载失败，已启用保存保护', error);
+      setWorkspace(sampleWorkspace());
+      U.toast(loadProtectionMessage, 'err');
     }
-
-    state.trackTag = null;
-    state.focusTrack = null;
-    state.layout = 'h';
-    setWorkspace(ws || sampleWorkspace());
   }
 
   // 导出当前文件（兼容旧格式，可再导入）
@@ -1116,6 +943,7 @@ window.Store = (function () {
 
   // 导入项目文件：作为新项目加入工作区
   function importJSON(text) {
+    assertWorkspaceWritable();
     let p;
     try { p = JSON.parse(text); } catch (e) { throw new Error('项目 JSON 无法解析：' + e.message); }
     if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('不是有效的项目文件');
@@ -1143,11 +971,13 @@ window.Store = (function () {
     candidate.projects.push(proj);
     candidate.activeProjectId = proj.id;
     candidate.activeFileId = proj.files[0].id;
+    validateWorkspaceImportShape(candidate);
+    const activation = workspaceNavigation.prepareWorkspace(candidate);
     let serialized;
-    try { serialized = JSON.stringify(candidate); } catch (e) { throw new Error('项目导入预检失败：' + e.message); }
-    try { localStorage.setItem(WS_KEY, serialized); }
+    try { serialized = Repository.serializeWorkspace(candidate); } catch (e) { throw new Error('项目导入预检失败：' + e.message); }
+    try { Repository.writeSerializedWorkspace(serialized); }
     catch (e) { U.toast('导入失败：' + e.message, 'err'); throw new Error('项目导入保存失败：' + e.message); }
-    setWorkspace(candidate);
+    workspaceNavigation.commitWorkspace(activation);
     return proj;
   }
 
@@ -1157,11 +987,40 @@ window.Store = (function () {
       throw new Error('不是有效的工作区文件');
     }
     if (!ws.projects.length) throw new Error('工作区至少需要一个项目');
+    function object(value, label) {
+      if (value != null && (typeof value !== 'object' || Array.isArray(value))) throw new Error(label + ' 必须是对象');
+    }
+    function list(owner, key, label, strings) {
+      if (!owner || owner[key] == null) return;
+      if (!Array.isArray(owner[key])) throw new Error(label + ' 必须是数组');
+      owner[key].forEach(item => {
+        if (strings ? typeof item !== 'string' : (!item || typeof item !== 'object' || Array.isArray(item))) {
+          throw new Error(label + ' 含无效元素');
+        }
+      });
+    }
+    object(ws.meta, '工作区 meta');
     ws.projects.forEach((p, i) => {
       if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('项目 #' + (i + 1) + ' 结构无效');
       if ('files' in p && !Array.isArray(p.files)) throw new Error('项目 #' + (i + 1) + ' 的 files 必须是数组');
+      list(p, 'folders', 'folders');
+      object(p.library, 'library'); object(p.outline, 'outline');
+      list(p.library, 'categories', 'library.categories'); list(p.library, 'entries', 'library.entries');
+      ((p.library && p.library.entries) || []).forEach(entry => {
+        list(entry, 'fields', 'entry.fields'); list(entry, 'tags', 'entry.tags', true);
+      });
+      list(p.outline, 'nodes', 'outline.nodes');
       (p.files || []).forEach((f, j) => {
         if (!f || typeof f !== 'object' || Array.isArray(f)) throw new Error('项目 #' + (i + 1) + ' 的文件 #' + (j + 1) + ' 结构无效');
+        object(f.meta, 'file.meta'); object(f.timeline, 'file.timeline'); object(f.document, 'file.document');
+        list(f, 'tags', 'file.tags', true);
+        ['tracks', 'blocks', 'links', 'notes'].forEach(key => list(f, key, 'file.' + key));
+        list(f.timeline, 'beats', 'timeline.beats'); list(f.timeline, 'beatGroups', 'timeline.beatGroups');
+        (f.blocks || []).forEach(block => list(block, 'tags', 'block.tags', true));
+        if (f.engine === 'escape') {
+          object(f.escape, 'file.escape');
+          if (f.escape) { object(f.escape.meta, 'escape.meta'); object(f.escape.vars, 'escape.vars'); list(f.escape, 'menus', 'escape.menus'); }
+        }
       });
     });
   }
@@ -1173,9 +1032,10 @@ window.Store = (function () {
     validateWorkspaceImportShape(parsed);
     let candidate;
     try {
-      candidate = normalizeWorkspace(JSON.parse(JSON.stringify(parsed)));
+      candidate = JSON.parse(JSON.stringify(parsed));
+      const activation = workspaceNavigation.prepareWorkspace(candidate);
       validateWorkspaceImportShape(candidate);
-      return { candidate, serialized: JSON.stringify(candidate) };
+      return { candidate, activation, serialized: Repository.serializeWorkspace(candidate) };
     } catch (e) {
       throw new Error('工作区预检失败：' + e.message);
     }
@@ -1184,24 +1044,24 @@ window.Store = (function () {
   function importWorkspaceJSON(text) {
     const prepared = prepareWorkspaceImport(text);
     try {
-      localStorage.setItem(WS_KEY, prepared.serialized);
+      Repository.writeSerializedWorkspace(prepared.serialized);
     } catch (e) {
       U.toast('导入失败：' + e.message, 'err');
       throw new Error('工作区导入保存失败：' + e.message);
     }
-    setWorkspace(prepared.candidate);
+    workspaceNavigation.commitWorkspace(prepared.activation);
+    loadProblem = null;
+    emit('load-status', null);
     return true;
   }
 
   /* ---------------- 本次编辑修改包（多人协作） ----------------
      记录「会话起点」快照；导出时把起点 → 当前的全部改动生成补丁包；
      对方导入后自动应用，并返回一份可读的总结（含冲突提示）。 */
-  const session = { baseline: null, startAt: null, projectId: null };
-
-  function resetSessionBaseline() {
+  function resetSessionBaseline(preparedBaseline) {
     const ap = activeProject();
     if (!ap) return false;
-    session.baseline = JSON.parse(JSON.stringify(ap));
+    session.baseline = preparedBaseline || JSON.parse(JSON.stringify(ap));
     session.startAt = new Date().toISOString();
     session.projectId = ap.id;
     return true;
@@ -1434,6 +1294,7 @@ window.Store = (function () {
   }
 
   function applyChangePackage(pkg) {
+    assertWorkspaceWritable();
     // 保留公开旧入口的兼容边界；严格包络校验只属于用户文本导入事务。
     if (!pkg || pkg.type !== 'change-package') throw new Error('不是有效的修改包文件');
     const ap = activeProject();
@@ -1447,6 +1308,7 @@ window.Store = (function () {
   }
 
   function applyChangePackageFromText(text) {
+    assertWorkspaceWritable();
     let pkg;
     try { pkg = JSON.parse(text); } catch (e) { throw new Error('修改包 JSON 无法解析：' + e.message); }
     validateChangePackageEnvelope(pkg);
@@ -1457,6 +1319,7 @@ window.Store = (function () {
     const report = { applied: [], conflicts: [], skipped: [], addedFiles: [] };
     applyChangePackageToProject(ap, pkg, report);
     // 与既有 touch 保持相同的元数据变化，但只写在隔离候选上。
+    validateWorkspaceImportShape(candidate);
     const now = new Date().toISOString();
     const candidateFile = ap.files.find(f => f.id === candidate.activeFileId) || ap.files[0];
     if (candidateFile && candidateFile.meta) candidateFile.meta.updatedAt = now;
@@ -1464,9 +1327,9 @@ window.Store = (function () {
     candidate.meta = candidate.meta || {};
     candidate.meta.updatedAt = now;
     let serialized;
-    try { serialized = JSON.stringify(candidate); }
+    try { serialized = Repository.serializeWorkspace(candidate); }
     catch (e) { throw new Error('修改包预检失败：' + e.message); }
-    try { localStorage.setItem(WS_KEY, serialized); }
+    try { Repository.writeSerializedWorkspace(serialized); }
     catch (e) {
       U.toast('导入失败：' + e.message, 'err');
       throw new Error('修改包导入保存失败：' + e.message);
@@ -1482,116 +1345,34 @@ window.Store = (function () {
   }
 
   /* ---------------- 便捷查询 ---------------- */
-  const beats = () => state.project.timeline.beats;
-  const tracks = () => state.project.tracks;
-  const blocks = () => state.project.blocks;
-  const links = () => state.project.links;
+  const beats = timelineQueries.beats;
+  const tracks = timelineQueries.tracks;
+  const blocks = timelineQueries.blocks;
+  const links = timelineQueries.links;
+  const trackOf = timelineQueries.trackOf;
+  const blockById = timelineQueries.blockById;
+  const beatById = timelineQueries.beatById;
+  const linkById = timelineQueries.linkById;
+  const lastBeatPos = timelineQueries.lastBeatPos;
+  const maxBlockEnd = timelineQueries.maxBlockEnd;
+  const timelineExtent = timelineQueries.timelineExtent;
+  const sortedBlocks = timelineQueries.sortedBlocks;
+  const sortedBeats = timelineQueries.sortedBeats;
+  const blockHasTag = timelineQueries.blockHasTag;
+  const allTags = timelineQueries.allTags;
+  const filteredBlocks = timelineQueries.filteredBlocks;
+  const blockColor = timelineQueries.blockColor;
 
-  function trackOf(trackId) {
-    return state.project.tracks.find(t => t.id === trackId) || null;
-  }
-  function blockById(id) {
-    return state.project.blocks.find(b => b.id === id) || null;
-  }
-  function beatById(id) {
-    return state.project.timeline.beats.find(b => b.id === id) || null;
-  }
-  function linkById(id) {
-    return state.project.links.find(l => l.id === id) || null;
-  }
-
-  function lastBeatPos() {
-    const bs = beats();
-    if (!bs.length) return 1;
-    return Math.max(...bs.map(b => b.pos));
-  }
-
-  function maxBlockEnd() {
-    const bs = blocks();
-    if (!bs.length) return 0;
-    let max = 0;
-    bs.forEach(b => {
-      const t = trackOf(b.trackId);
-      const scale = t && U.isNum(t.timeScale) ? t.timeScale : 1;
-      max = Math.max(max, (b.end || 0) * scale);
-    });
-    return max;
-  }
-
-  function timelineExtent() {
-    return Math.max(lastBeatPos(), maxBlockEnd(), 1);
-  }
-
-  function sortedBlocks() {
-    // 按时间排序，用于“顺序浏览”
-    return blocks().slice().sort((a, b) => a.start - b.start || a.end - b.end);
-  }
-
-  /* ---------------- 标签 ---------------- */
-  function blockHasTag(b, tag) {
-    return !!tag && Array.isArray(b.tags) && b.tags.some(t => t.trim() === tag);
-  }
-
-  // 全部标签及其出现次数（按次数降序）
-  function allTags() {
-    const map = {};
-    blocks().forEach(b => (b.tags || []).forEach(t => {
-      const k = t.trim();
-      if (k) map[k] = (map[k] || 0) + 1;
-    }));
-    return Object.keys(map)
-      .sort((a, b) => map[b] - map[a] || a.localeCompare(b, 'zh'))
-      .map(name => ({ name, count: map[name] }));
-  }
-
-  // 当前追踪标签过滤后的事件块
-  function filteredBlocks() {
-    const tag = state.trackTag;
-    if (!tag) return blocks();
-    return blocks().filter(b => blockHasTag(b, tag));
-  }
-
-  function setTrackTag(tag) {
-    state.trackTag = tag || null;
-    emit('change', {});
-  }
-
-  function setLayout(l) {
-    state.layout = l === 'v' ? 'v' : 'h';
-    emit('change', {});
-  }
-
-  function setLinkedMode(v) {
-    state.linkedMode = !!v;
-    state.beatMode = v ? 'linked' : 'independent';
-    emit('change', {});
-  }
-
-  function setBeatMode(mode) {
-    state.beatMode = ['ripple', 'linked', 'independent'].includes(mode) ? mode : 'ripple';
-    state.linkedMode = state.beatMode === 'linked';
-    emit('change', {});
-  }
-
-  const nextBeatMode = () => {
-    const order = ['ripple', 'linked', 'independent'];
-    return order[(order.indexOf(state.beatMode) + 1) % order.length];
-  };
-
-  function cycleBeatMode() {
-    setBeatMode(nextBeatMode());
-  }
-
-  function setMultiSelectMode(v) {
-    state.multiSelectMode = !!v;
-    if (!state.multiSelectMode && state.blockSet.size > 1) {
-      // 关闭多选开关时只保留当前主选中块
-      const keep = state.selection && state.selection.type === 'block' ? state.selection.id : null;
-      state.blockSet.clear();
-      if (keep) state.blockSet.add(keep);
-    }
-    emit('change', {});
-  }
+  const setTrackTag = editorSession.setTrackTag;
+  const setLayout = editorSession.setLayout;
+  const setLinkedMode = editorSession.setLinkedMode;
+  const setBeatMode = editorSession.setBeatMode;
+  const cycleBeatMode = editorSession.cycleBeatMode;
+  const setMultiSelectMode = editorSession.setMultiSelectMode;
+  const setPlayhead = editorSession.setPlayhead;
+  const setLinkFrom = editorSession.setLinkFrom;
+  const setFocusTrack = editorSession.setFocusTrack;
+  const toggleFocusTrack = editorSession.toggleFocusTrack;
 
   /* ---------------- 事件块锚定时间点 ----------------
      每个事件块都「标注」到具体的时间节点（beatId）：
@@ -1599,182 +1380,63 @@ window.Store = (function () {
      - 块的 end = start + duration；
      - 时间点移动 / 均分 / 增删后调用 resyncBlocks()，块自动定位到正确位置；
      - 拖动时间点（或它上面的块）＝整体移动，时间点永不跨越相邻节点。 */
-  const MIN_GAP = 0.06;
-
-  function sortedBeats() {
-    return state.project.timeline.beats.slice().sort((a, b) => a.pos - b.pos);
-  }
+  const MIN_GAP = BeatEdits.MIN_GAP;
 
   // gap = 到下一个时间点的间隔（最后一点为 null）。旧档没有 gap 时由 pos 差推导。
-  function ensureBeatGaps(beats) {
-    beats.sort((a, b) => (a.pos || 0) - (b.pos || 0));
-    beats.forEach((b, i) => {
-      if (i < beats.length - 1) {
-        if (!U.isNum(b.gap) || b.gap < MIN_GAP) b.gap = Math.max(MIN_GAP, beats[i + 1].pos - b.pos);
-      } else {
-        b.gap = null;
-      }
-    });
-  }
+  const ensureBeatGaps = BeatEdits.ensureBeatGaps;
 
   // pos 是派生值：pos[0]=0，pos[i+1]=pos[i]+gap[i]
-  function syncBeatPositions(beats) {
-    let p = 0;
-    beats.forEach((b, i) => {
-      b.pos = p;
-      if (i < beats.length - 1) {
-        if (!U.isNum(b.gap) || b.gap < MIN_GAP) b.gap = MIN_GAP;
-        p += b.gap;
-      }
-    });
-  }
+  const syncBeatPositions = BeatEdits.syncBeatPositions;
 
-  function beatGap(b, beatsList) {
-    const bs = beatsList || state.project.timeline.beats;
-    const sorted = bs.slice().sort((x, y) => x.pos - y.pos);
-    const i = sorted.findIndex(x => x.id === b.id);
-    if (i < 0 || i >= sorted.length - 1) return null;
-    const g = sorted[i].gap;
-    return U.isNum(g) && g >= MIN_GAP ? g : MIN_GAP;
-  }
+  function beatGap(b, beatsList) { return BeatEdits.beatGap(b, beatsList || state.project.timeline.beats); }
 
   function setBeatGap(beatId, gap) {
-    const beats = state.project.timeline.beats;
-    const sorted = sortedBeats();
-    const i = sorted.findIndex(x => x.id === beatId);
-    if (i < 0 || i >= sorted.length - 1) return false;
-    sorted[i].gap = Math.max(MIN_GAP, U.isNum(gap) ? gap : MIN_GAP);
-    syncBeatPositions(beats);
-    resyncBlocks();
-    return true;
+    const result = BeatEdits.setBeatGap(state.project.timeline.beats, beatId, gap);
+    if (result !== false) resyncBlocks();
+    return result;
   }
 
   // 块锚定的时间点对象（锚点失效时就近重挂）
-  function blockAnchor(b) {
-    const beats = sortedBeats();
-    let be = b.beatId ? beats.find(x => x.id === b.beatId) : null;
-    if (!be && beats.length) {
-      let best = beats[0], bestD = Infinity;
-      beats.forEach(x => {
-        const d = Math.abs(x.pos - b.start);
-        if (d < bestD) { bestD = d; best = x; }
-      });
-      be = best;
-      b.beatId = be.id;
-      b.offset = b.start - be.pos;
-    }
-    return be || null;
-  }
+  function blockAnchor(b) { return BlockEdits.blockAnchor(state.project.timeline.beats, b); }
 
-  // 由锚点重新推导所有块的 start/end（时间点变化后自动定位）
-  // 居中对齐：块的中点 = 时间点位置 + offset，时间点对齐块的中央而非前端
-  function resyncBlocks() {
-    const p = state.project;
-    const beats = sortedBeats();
-    p.blocks.forEach(b => {
-      const be = blockAnchor(b);
-      if (!be) return;
-      if (!U.isNum(b.duration) || b.duration <= 0) b.duration = Math.max(0.15, (b.end || 0) - (b.start || 0));
-      const center = be.pos + (U.isNum(b.offset) ? b.offset : 0);
-      b.start = center - b.duration / 2;
-      b.end = center + b.duration / 2;
-    });
-  }
+  function resyncBlocks() { BlockEdits.resyncBlocks(state.project.timeline.beats, state.project.blocks); }
 
   // 移动某个时间节点。mode:
   //   ripple   —— 只改前一个 gap，本点及后面所有点整体平移（PR 波纹编辑）
   //   linked   —— 改前后两个 gap（roll），左右邻居保持不动（旧联动）
   //   independent —— 不动时间点
   function moveBeat(beatId, newPos, mode) {
-    const beats = state.project.timeline.beats;
-    const sorted = sortedBeats();
-    const i = sorted.findIndex(x => x.id === beatId);
-    if (i < 0) return false;
-    const mode2 = mode || state.beatMode;
-    if (mode2 === 'independent') return false;
-    if (i === 0 && mode2 === 'ripple') return false; // 原点不可 ripple
-
-    const delta = newPos - sorted[i].pos;
-    if (Math.abs(delta) < 1e-9) return false;
-
-    if (mode2 === 'ripple') {
-      const prev = sorted[i - 1];
-      const minPrev = prev.pos + MIN_GAP;
-      const np = Math.max(newPos, minPrev);
-      const d = np - sorted[i].pos;
-      prev.gap = Math.max(MIN_GAP, prev.gap + d);
-    } else {
-      // linked：左右相邻点不动，仅重分配“前 gap”与“后 gap”（roll）
-      const prev = i > 0 ? sorted[i - 1] : null;
-      const next = i < sorted.length - 1 ? sorted[i + 1] : null;
-      const lo = prev ? prev.pos + MIN_GAP : sorted[i].pos;
-      const hi = next ? next.pos - MIN_GAP : sorted[i].pos;
-      const np = U.clamp(newPos, lo, hi);
-      const d = np - sorted[i].pos;
-      if (Math.abs(d) < 1e-9) return false;
-      if (prev) prev.gap = Math.max(MIN_GAP, prev.gap + d);
-      if (next) sorted[i].gap = Math.max(MIN_GAP, (U.isNum(sorted[i].gap) ? sorted[i].gap : next.pos - sorted[i].pos) - d);
-    }
-    syncBeatPositions(beats);
-    resyncBlocks();
-    return true;
+    const result = BeatEdits.moveBeat(state.project.timeline.beats, beatId, newPos, mode || state.beatMode);
+    if (result !== false) resyncBlocks();
+    return result;
   }
 
   // 把时间点及后面所有点整体平移 delta（不越过前一点）
   function rippleBeatBy(beatId, delta) {
-    const sorted = sortedBeats();
-    const i = sorted.findIndex(x => x.id === beatId);
-    if (i < 0 || i === 0) return false;
-    const prev = sorted[i - 1];
-    const d = Math.max(delta, MIN_GAP - prev.gap);
-    prev.gap += d;
-    syncBeatPositions(state.project.timeline.beats);
-    resyncBlocks();
-    return true;
+    const result = BeatEdits.rippleBeatBy(state.project.timeline.beats, beatId, delta);
+    if (result !== false) resyncBlocks();
+    return result;
   }
 
   // 全局均分：所有 gap = 1
   function evenAllBeats() {
-    const beats = state.project.timeline.beats;
-    beats.forEach((b, i) => { b.gap = i < beats.length - 1 ? 1 : null; });
-    syncBeatPositions(beats);
-    resyncBlocks();
+    const result = BeatEdits.evenAllBeats(state.project.timeline.beats);
+    if (result !== false) resyncBlocks();
+    return result;
   }
 
   // 局部均分：只重写 [first..last] 内部的 gap，区间外完全不动
   function evenBeatRange(firstId, lastId) {
-    const sorted = sortedBeats();
-    let i = sorted.findIndex(x => x.id === firstId);
-    let j = sorted.findIndex(x => x.id === lastId);
-    if (i < 0 || j < 0 || j - i < 1) return false;
-    const span = sorted[j].pos - sorted[i].pos;
-    const n = j - i;
-    for (let k = i; k < j; k++) sorted[k].gap = span / n;
-    syncBeatPositions(state.project.timeline.beats);
-    resyncBlocks();
-    return true;
+    const result = BeatEdits.evenBeatRange(state.project.timeline.beats, firstId, lastId);
+    if (result !== false) resyncBlocks();
+    return result;
   }
 
   // 按权重比例重写 [first..last] 内部 gap（总长不变）
   function scaleBeatRange(firstId, lastId, weights) {
-    const sorted = sortedBeats();
-    let i = sorted.findIndex(x => x.id === firstId);
-    let j = sorted.findIndex(x => x.id === lastId);
-    if (i < 0 || j < 0 || j - i < 1) return false;
-    const w = Array.isArray(weights) ? weights : [];
-    if (w.length !== j - i || !w.length || w.reduce((s, x) => s + (U.isNum(x) ? x : 0), 0) <= 0) return false;
-    const span = sorted[j].pos - sorted[i].pos;
-    const total = w.reduce((s, x) => s + x, 0);
-    let acc = 0, prevFrac = 0;
-    for (let k = i; k < j; k++) {
-      acc += w[k - i];
-      const frac = acc / total;
-      sorted[k].gap = Math.max(MIN_GAP, span * (frac - prevFrac));
-      prevFrac = frac;
-    }
-    syncBeatPositions(state.project.timeline.beats);
-    resyncBlocks();
-    return true;
+    const result = BeatEdits.scaleBeatRange(state.project.timeline.beats, firstId, lastId, weights);
+    if (result !== false) resyncBlocks();
+    return result;
   }
 
   // 时间点分组容器：一组连续节点可整体平移 / 组内拉伸 / 锁定
@@ -1808,33 +1470,22 @@ window.Store = (function () {
 
   // 整体平移分组：修改分组前一个 gap，分组及后续节点整体 ripple
   function moveBeatGroup(groupId, delta) {
-    const p = state.project;
-    const g = p.timeline.beatGroups.find(x => x.id === groupId);
-    if (!g || g.locked) return false;
-    const sorted = sortedBeats();
-    const members = sorted.filter(b => b.groupId === groupId);
-    if (!members.length) return false;
-    return rippleBeatBy(members[0].id, delta);
+    const result = BeatEdits.moveBeatGroup(state.project.timeline.beats, state.project.timeline.beatGroups, groupId, delta);
+    if (result !== false) resyncBlocks();
+    return result;
   }
 
   // 组内拉伸：只缩放组内 gap，组外不动
   function scaleBeatGroup(groupId, factor) {
-    const p = state.project;
-    const g = p.timeline.beatGroups.find(x => x.id === groupId);
-    if (!g || g.locked) return false;
-    const sorted = sortedBeats();
-    const members = sorted.filter(b => b.groupId === groupId);
-    if (members.length < 2) return false;
-    const i = sorted.findIndex(b => b.id === members[0].id);
-    const j = sorted.findIndex(b => b.id === members[members.length - 1].id);
-    const oldSpan = sorted[j].pos - sorted[i].pos;
-    const newSpan = Math.max((j - i) * MIN_GAP, oldSpan * factor);
-    const scale = newSpan / oldSpan;
-    for (let k = i; k < j; k++) sorted[k].gap *= scale;
-    syncBeatPositions(p.timeline.beats);
-    resyncBlocks();
-    return true;
+    const result = BeatEdits.scaleBeatGroup(state.project.timeline.beats, state.project.timeline.beatGroups, groupId, factor);
+    if (result !== false) resyncBlocks();
+    return result;
   }
+
+  const timelineEdits = BeatCommandFactory.create({
+    model: BeatEdits, getFile: () => state.project, getMode: () => state.beatMode,
+    mutate, resyncBlocks,
+  });
 
   function setTrackTimeScale(trackId, scale) {
     const t = trackOf(trackId);
@@ -1842,6 +1493,7 @@ window.Store = (function () {
     t.timeScale = U.clamp(scale, 0.1, 10);
     emit('change', {});
   }
+  const trackEdits = TrackCommandFactory.create({ model: TrackEdits, getFile: () => state.project, mutate, setTimeScale: setTrackTimeScale });
 
   function setBeatDate(beatId, date) {
     const b = beatById(beatId);
@@ -1855,63 +1507,11 @@ window.Store = (function () {
     p.timeline.dateMode = mode === 'calendar' ? 'calendar' : 'abstract';
     emit('change', {});
   }
-  function setBlockSpan(b, start, end) {
-    const dur = Math.max(0.05, end - start);
-    const center = start + dur / 2;
-    const beats = sortedBeats();
-    // 优先锚定「在块之前的最近时间点」：块跟随它前面的时间点，而不是后面的
-    let best = beats[0] || null, bestD = Infinity;
-    beats.forEach(be => {
-      if (be.pos <= center + 1e-6) {
-        const d = center - be.pos;
-        if (d < bestD) { bestD = d; best = be; }
-      }
-    });
-    if (!best) {
-      best = beats[0] || null;
-      bestD = Infinity;
-      beats.forEach(be => {
-        const d = Math.abs(be.pos - center);
-        if (d < bestD) { bestD = d; best = be; }
-      });
-    }
-    b.beatId = best ? best.id : b.beatId;
-    b.offset = best ? center - best.pos : 0;
-    b.duration = dur;
-    b.start = start;
-    b.end = start + dur;
-  }
+  function setBlockSpan(b, start, end) { BlockEdits.setBlockSpan(state.project.timeline.beats, b, start, end); }
 
-  // 显式把块标注到某个时间点（offset 默认 0 → 块中点自动定位到该时间点）
-  function setBlockAnchor(b, beatId, offset) {
-    const beats = sortedBeats();
-    const be = beats.find(x => x.id === beatId) || beats[0];
-    if (!be) return;
-    b.beatId = be.id;
-    b.offset = U.isNum(offset) ? offset : 0;
-    if (!U.isNum(b.duration) || b.duration <= 0) b.duration = Math.max(0.15, (b.end || 0) - (b.start || 0));
-    const center = be.pos + b.offset;
-    b.start = center - b.duration / 2;
-    b.end = center + b.duration / 2;
-  }
+  function setBlockAnchor(b, beatId, offset) { BlockEdits.setBlockAnchor(state.project.timeline.beats, b, beatId, offset); }
 
-  // 块尾越过下一个时间点时，把下一个点 ripple 到块尾：尾对齐下一点头
-  function rippleBlockTail(b) {
-    let guard = 0;
-    while (guard++ < 40) {
-      const sorted = sortedBeats();
-      const next = sorted.find(x => x.pos >= b.end - 1e-6);
-      if (!next || Math.abs(next.pos - b.end) < 1e-6) break;
-      if (next.pos > b.end) break;
-      if (next.id === b.beatId) break;
-      moveBeat(next.id, b.end, 'ripple');
-    }
-  }
-
-  function setBlockSpanRipple(b, start, end) {
-    setBlockSpan(b, start, end);
-    rippleBlockTail(b);
-  }
+  function setBlockSpanRipple(b, start, end) { BlockEdits.setBlockSpanRipple(state.project.timeline.beats, state.project.blocks, b, start, end, BeatEdits); }
 
   function moveBlockToPlayhead(blockId) {
     const b = blockById(blockId);
@@ -1921,42 +1521,9 @@ window.Store = (function () {
     return true;
   }
 
-  /* ---------------- 全局检索（资料库 / 事件块 / 文档 / 便签） ---------------- */
-  function searchProject(q) {
-    q = (q || '').trim().toLowerCase();
-    const res = { entries: [], blocks: [], documents: [], notes: [], escapes: [] };
-    const ap = activeProject();
-    if (!q || !ap) return res;
-
-    const hit = (...vals) => vals.some(v => String(v == null ? '' : v).toLowerCase().includes(q));
-
-    (ap.library.entries || []).forEach(e => {
-      if (hit(e.name, e.summary, (e.tags || []).join(' '), (e.fields || []).map(f => f.label + ' ' + f.value).join(' '), U.stripHtml(e.html))) {
-        res.entries.push(e);
-      }
-    });
-
-    ap.files.forEach(f => {
-      (f.blocks || []).forEach(b => {
-        if (hit(b.title, U.stripHtml(b.html), (b.tags || []).join(' '), (b.note || ''))) {
-          res.blocks.push({ file: f, block: b });
-        }
-      });
-      if (f.document && hit(U.stripHtml(f.document.html))) res.documents.push({ file: f });
-      if (f.escape && hit(f.name, f.escape.meta.title, f.escape.meta.room, JSON.stringify(f.escape))) res.escapes.push({ file: f });
-      (f.notes || []).forEach(n => {
-        if (hit(U.stripHtml(n.html))) res.notes.push({ file: f, note: n });
-      });
-    });
-    return res;
-  }
+  const blockEdits = BlockCommandFactory.create({ model: BlockEdits, beatModel: BeatEdits, types: TYPES, getFile: () => state.project, getPlayhead: () => state.playhead, mutate });
 
   /* ---------------- 类型 ---------------- */
-  function blockColor(b) {
-    if (b.color) return b.color;
-    return typeById(b.type).color;
-  }
-
   function init() {
     load();
   }
@@ -1964,12 +1531,13 @@ window.Store = (function () {
   return {
     state, TYPES, NOTE_COLORS, typeById,
     init, load, mutate, mutateSilent, touch,
+    workspaceLoadFailure, exportFailedWorkspaceText,
     undo, redo, canUndo, canRedo,
     select, selectedBlock, isBlockSelected, selectedBlockIds, selectedBlocks,
     isBeatSelected, selectedBeatIds, selectedBeats,
     save: flushSave, exportJSON, importJSON,
     exportWorkspaceJSON, importWorkspaceJSON,
-    workspace: () => state.workspace,
+    workspace,
     activeProject, activeFile, engineOf, setActiveFile, setWorkspace,
     createProject, renameProject, deleteProject,
     createFolder, renameFolder, deleteFolder,
@@ -1980,17 +1548,18 @@ window.Store = (function () {
     blockColor,
     blockHasTag, allTags, filteredBlocks, setTrackTag,
     setLayout, setLinkedMode, setBeatMode, cycleBeatMode, setMultiSelectMode,
-    blockAnchor, resyncBlocks, moveBeat, rippleBeatBy, setBlockSpan, setBlockSpanRipple, moveBlockToPlayhead, setBlockAnchor,
-    evenAllBeats, evenBeatRange, scaleBeatRange, setBeatGap, MIN_GAP,
+    setPlayhead, setLinkFrom, setFocusTrack, toggleFocusTrack,
+    blockEdits, blockAnchor, resyncBlocks, moveBeat, rippleBeatBy, setBlockSpan, setBlockSpanRipple, moveBlockToPlayhead, setBlockAnchor,
+    evenAllBeats, evenBeatRange, scaleBeatRange, setBeatGap, MIN_GAP, timelineEdits, trackEdits,
     createBeatGroup, removeBeatGroup, setBeatGroupLock, beatGroupOf, moveBeatGroup, scaleBeatGroup,
     setTrackTimeScale, setBeatDate, setTimelineDateMode,
     LIB_TEMPLATES, LIB_STATUSES, OUTLINE_TYPES, OUTLINE_COLORS,
     library, outline, libCategoryById, libEntryById, libEntryCategory,
     createLibCategory, renameLibCategory, deleteLibCategory,
-    createLibEntry, deleteLibEntry, setLibEntryTemplate, moveLibEntry,
+    createLibEntry, deleteLibEntry, setLibEntryTemplate, moveLibEntry, libraryEdits,
     outlineNodeById, outlineChildren, outlineTop, outlineTypeById,
     outlineChildTypes, outlineEffectiveColor, outlineNextSort,
-    createOutlineNode, deleteOutlineNode, moveOutlineNode, setOutlineColor,
+    outlineEdits, createOutlineNode, deleteOutlineNode, moveOutlineNode, setOutlineColor,
     mutateLib, mutateLibSilent,
     exportProjectJSON, searchProject,
     normalizeEscape,

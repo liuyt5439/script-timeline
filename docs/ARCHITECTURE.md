@@ -2,7 +2,7 @@
 
 状态：DECIDED
 负责范围：当前结构、主要耦合、目标职责、依赖约束、阶段定义、迁移原则、阶段验收与重审条件；不声明当前正在执行哪个阶段
-最后核对：2026-09-10 / 基线内容提交 `933f37a`
+最后核对：2026-09-18 / 基线内容提交 `504796a` + R001–R024 working tree
 权威来源：本文件
 下一次更新触发条件：职责边界、依赖方向、阶段定义或迁移原则被用户改变，或代码事实已使“当前结构”失真
 
@@ -12,9 +12,31 @@
 
 ## 当前结构与真实依赖
 
-当前产品仍是原生 HTML/CSS/JavaScript + Electron 31：`index.html` 按顺序加载 IIFE，并通过 `window.*` 连接模块；`store.js` 同时承担状态、事务/历史、持久化、项目树、多个领域模型和事件分发；UI 模块大量直接调用 `Store`，`timeline.js` 与 `tracks.js` 还存在横向双向依赖。领域计算、页面 DOM、事务和持久化边界尚未清晰分开，因此纯逻辑常被迫经 Electron 真实入口验证。
+当前产品仍是原生 HTML/CSS/JavaScript + Electron 31：`index.html` 按顺序加载 IIFE，并通过 `window.*` 连接模块；R003–R008 已形成持久化、历史栈、事务流程、快照数据和事件机制边界。R009 的 `EditorSession` 进一步拥有选择/多选、视图模式、playhead/linkFrom/focusTrack 临时写入口和加载/文件切换重置；R010 的 `TimelineQueries` 拥有 timeline 集合、ID 定位、范围/排序及标签/颜色派生查询；R011 的 `WorkspaceNavigation` 拥有工作区/活动对象读取、引擎判别及工作区装载/文件切换生命周期；R012 的 `OutlineQueries` 拥有大纲层级、类型、颜色继承和排序派生查询；R013 的 `WorkspaceSaveCoordinator` 拥有普通自动/显式保存的 Repository 写入、成功事件、失败反馈与返回契约；R014 的 `ProjectContentQueries` 拥有项目文件标签、资料库定位及跨资料/事件/正文/便签/escape 检索。R019 的时间点/组变换由 TimelineEditModel 与 TimelineEditCommands 分层拥有。Store.state 和全部旧入口继续兼容，schema/文件规范化编排、会话基线内容、导入原子写入、实体 CRUD 与跨域用例仍由 Store 提供或编排。块时间与已有大纲节点编辑规则已分别迁入 R022/R023 边界。`Store` 继续包含项目树 CRUD、导入应用与多个领域写模型。UI 模块仍有 Store 直接调用与剩余跨组件交互；完整刷新和既有预览由 R024 的 shell 编排装配。其余 CRUD、领域计算与页面 DOM 边界仍须独立选择；不宣称整体架构已收敛。
 
 2026-09-09 的只读诊断快照和复现口径保存在 `docs/refactor/00-architecture-audit.md`。其中行数、调用数和导出数是历史证据，变化趋势可辅助定位热点，但不单独构成阶段验收或施工授权。
+
+R015 为启动加载结果增加内存保护状态；普通自动/显式保存执行时检查保护门。失败原文经 Repository 原文观察端口保全并可单独导出，完整有效工作区替换成功后解除保护。读取失败不再被当成缺失存档继续迁移或覆盖；存储键与 schema 不变。
+
+R018 在 Tracks 内建立轨道尺寸 UI session 契约；laneH/laneW 临时预览独立于作品字段，轨道/连线共用该视图结果，结束后通过已有 Store 事务一次提交。取消与切换清理不提交作品；未泛化为所有手势平台。
+
+R017 为 EditHistory 增加不透明双栈检查点，EditTransactions 在执行/恢复失败时恢复历史与注入的作品原状端口；静默操作持有临时失败快照而不记历史。EditSnapshots 先在副本完成 normalizer，成功后就地精确恢复文件字段集合；失败恢复不规范化、不刷新时间戳，Store 同时恢复提交元数据。
+
+R016 将 WorkspaceNavigation 装载拆成隔离 prepare 与已准备对象 commit；活动文件规范化及修改包基线深拷贝在导入写盘前完成。工作区/项目导入提交不再重复规范化，修改包文本应用保留既有历史语义并在写盘前检查候选核心结构。
+
+R019 的 `TimelineEditModel` 拥有既有 gap 补全、pos 前缀和、时间点移动/间距/均分/权重及组平移/拉伸算法；无 DOM、持久化或事务依赖。`TimelineEditCommands` 注入活动文件、临时模式、mutate 与 resyncBlocks，先在隔离候选计算并检查有限数值，再原对象应用 pos/gap、重同步锚定块并提交一次。时间点/分组拖动和均分/比例/间距/拉伸入口改用 Store.timelineEdits；旧 Store 写入口保留低层适配，以服务事件块复合事务、节点设置及插入/删除。组 CRUD 与锁定写入口仍由 Store 拥有；R022 已迁移块时间/锚点模型及复合移动，Store 保留旧低层适配；候选无变化不创建历史。
+
+R021 的 `TimelineGeometry` 集中只读视图常量与显式 layout/zoom/viewport/块/lane/有效 yOff/轨道累积偏移输入的单位/像素、鼠标轴向、尺寸、局部位置与画布位置查询。Timeline 保留原几何 API 的动态适配，Tracks 直接使用同一工厂，不再通过 Timeline 读取方向/常量/比例/内容长度/客户坐标；两者的 UI 只在客户坐标换算时采集真实视口。Tracks 原排道、碰撞、预览 session 与作品事务仍拥有其原语义，Flow 继续消费同形位置图；R024 后完整帧与既有预览刷新通过 shell 编排；Tracks 仍使用 Timeline 的播放头等 UI 交互，不能宣称所有跨组件交互或引擎领域已解耦。
+
+R020 的 `LibraryEntryEditModel` 拥有已有资料条目的文本/字段/标签/refs、模板预设合并与分类归属规则；`LibraryEntryEditCommands` 注入活动资料库、模板常量、ID/反馈和两类事务端口，每次通过条目/字段 ID 定位当前对象。library.js 的实际编辑器、字段、标签/关联和模板/分类入口通过 Store.libraryEdits 表达意图；名称/状态/摘要/HTML/字段输入继续静默 skipRefresh=true，结构编辑保留原历史政策，Store 的模板/移动旧入口保留无返回值适配。实体 CRUD、删除引用级联、反向链接、引用插入 DOM、搜索匹配与 UI 生命周期未迁移。
+
+R022 的 BlockEditModel 拥有显式 beats/blocks 输入的既有范围、锚点、失效锚点回退和重同步算法；BlockEditCommands 按当前 ID 进行隔离计算并在原事务一次应用时间与显式 lane/yOff。Tracks 的缩放、播放头对齐及单块/多选拖动、App 微调已迁移；R027 又将已有块编辑弹窗的内容、轨道、尺寸与时间白名单收敛为一次当前 ID 命令，保留 0.05/0.15 两类既有分支。Store 对象参数入口继续低层兼容，创建/复制仍使用旧适配。普通块尾越界不自动推移后续点，epsilon 尾处理原样保留；实体删除/轨道 CRUD、排道/避让和 schema 未迁移。
+
+R023 的 OutlineEditModel 拥有已有节点文本、层级/排序、UI inside 回退及后代清色规则；OutlineEditCommands 按当前 ID 读取活动大纲，通过既有静默/有历史事务提交。树形/卡片墙重命名、梗概、注释 debounce/清空、按钮排序、拖放意图和着色调用已迁移；旧 Store 移动/着色入口保留无返回值适配，无效层级移动仍沿用原有历史政策。创建/删除级联、类型体系、查询与输入历史粒度未改变。
+
+R024 的 TimelineRenderCoordinator 只按注入端口同步编排完整帧、轨道预览和连线局部预览；App 装配真实 Timeline/Tracks/Flow 端口，Timeline.refresh 保留兼容入口，Tracks 预览/清理与聚焦使用明确刷新类别。完整帧顺序为 layout、ruler、tracks/位置图、flow、playhead、timeline-refreshed（App 兼容监听同步执行第二次 flow，随后通知后注册观察者）；为保护事件观察依赖保留既有二次 Flow 次数。协调器不读写作品、不拥有事务/排道/连线路由，无异步调度；几何、引擎语义和组件内 DOM 仍由原所有者负责。
+
+R028 的 TrackEditModel/Commands 拥有已有轨道改名、颜色、顺序、时间比例和尺寸提交规则；Tracks 横纵表头、菜单、比例徽标和 R018 session commit 按发起文件与当前轨道 ID 调用。比例继续通过旧低层入口发出一次 change，再由外层原事务 commit 发出一次，保持一次历史/两次通知；轨道删除级联、自动排道/碰撞和 schema 未迁移。
 
 ## 目标职责
 
@@ -80,6 +102,7 @@
 3. 结构变化与产品语义、schema、真实数据迁移分开裁决；不能在同一切片偷偷混合。
 4. 测试覆盖行为、DOM、持久化、错误和恢复；指标只作辅助证据。
 5. timeline、escape 等领域各自迁移，共享能力只在重复需求被证明后抽取。
+6. 从 R006 起默认使用中等切片：每项迁移闭合一个职责/行为边界并带至少一个真实调用者、直接测试、兼容回归和独立回滚；同风险微改合并，不同语义或回滚边界不强行捆绑。
 
 ## 已决定、暂定与重审
 

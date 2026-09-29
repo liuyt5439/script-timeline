@@ -33,7 +33,18 @@
 }
 .pp-actions button:hover { background: var(--bg-4); color: var(--text); border-color: var(--accent); }
 
-#pp-project-list, #pp-file-tree, #pp-tag-list { padding: 4px; }
+#pp-project-list, #pp-content-nav, #pp-file-tree, #pp-tag-list { padding: 4px; }
+
+.pp-content-group + .pp-content-group { margin-top: 4px; }
+.pp-content-heading {
+  padding: 5px 8px 3px;
+  color: var(--text-faint);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: .5px;
+}
+.pp-content-file { padding-left: 18px; }
+.pp-content-library { margin-left: 10px; }
 
 .pp-item {
   display: flex; align-items: center; gap: 7px;

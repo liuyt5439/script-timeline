@@ -1,0 +1,12 @@
+{
+  "outlineUnknown": { "keep": true },
+  "nodes": [
+    { "id": "p", "type": "premise", "parent": null, "sort": 0, "title": "前提", "summary": "", "color": "#112233", "note": "", "unknown": 1 },
+    { "id": "a", "type": "act", "parent": "p", "sort": 0, "title": "幕一", "summary": " 幕梗概 ", "color": "#445566", "note": "", "unknown": { "a": 1 } },
+    { "id": "b", "type": "act", "parent": "p", "sort": 1, "title": "幕二", "summary": "", "color": "", "note": "" },
+    { "id": "x", "type": "chapter", "parent": "a", "sort": 0, "title": "章节一", "summary": "梗概", "color": "#778899", "note": "<p data-ref=\"r\">注释</p>", "refs": ["r"], "unknown": [2, 3] },
+    { "id": "y", "type": "chapter", "parent": "a", "sort": 1, "title": "章节二", "summary": "", "color": "", "note": "" },
+    { "id": "z", "type": "chapter", "parent": "b", "sort": 0, "title": "章节三", "summary": "", "color": "#aabbcc", "note": "" },
+    { "id": "k", "type": "beat", "parent": "x", "sort": 0, "title": "节拍", "summary": "", "color": "#ff0000", "note": "<p>节拍正文</p>", "unknown": 9 }
+  ]
+}
